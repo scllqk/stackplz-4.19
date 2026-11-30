@@ -11,6 +11,15 @@ ifeq ($(DEBUG),1)
 DEBUG_PRINT := -DDEBUG_PRINT
 endif
 
+# 4.19 kebab (OnePlus 8T) kernel config options that change struct layouts
+# in src/vmlinux_419.h. Verified against /proc/config.gz (4.19.157).
+K419DEFS := -DBPF_NO_PRESERVE_ACCESS_INDEX \
+	-DCONFIG_ARM64_SW_TTBR0_PAN -DCONFIG_BLK_CGROUP -DCONFIG_CGROUPS \
+	-DCONFIG_CGROUP_SCHED -DCONFIG_FAIR_GROUP_SCHED -DCONFIG_MEMCG \
+	-DCONFIG_MEMCG_KMEM -DCONFIG_PREEMPT_RCU -DCONFIG_PSI \
+	-DCONFIG_SCHED_WALT -DCONFIG_SMP -DCONFIG_STACKPROTECTOR \
+	-DCONFIG_TASKS_RCU -DCONFIG_THREAD_INFO_IN_TASK
+
 .PHONY: all
 all: ebpf_stack ebpf_syscall ebpf_perf_mmap genbtf assets build
 	@echo $(shell date)
@@ -28,6 +37,7 @@ ebpf_stack:
 	clang \
 	-D__TARGET_ARCH_$(LINUX_ARCH) \
 	-D__MODULE_STACK \
+	$(K419DEFS) \
 	--target=bpf \
 	-c \
 	-nostdlibinc \
@@ -45,6 +55,7 @@ ebpf_syscall:
 	clang \
 	-D__TARGET_ARCH_$(LINUX_ARCH) \
 	-D__MODULE_SYSCALL \
+	$(K419DEFS) \
 	--target=bpf \
 	-c \
 	-nostdlibinc \
@@ -61,6 +72,7 @@ ebpf_syscall:
 ebpf_perf_mmap:
 	clang \
 	-D__TARGET_ARCH_$(LINUX_ARCH) \
+	$(K419DEFS) \
 	--target=bpf \
 	-c \
 	-nostdlibinc \

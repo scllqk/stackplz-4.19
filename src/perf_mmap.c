@@ -1,6 +1,6 @@
 #include "utils.h"
 
-#include "vmlinux_510.h"
+#include "vmlinux_419.h"
 
 #include "bpf_helpers.h"
 #include "bpf_tracing.h"
@@ -38,8 +38,8 @@ struct {
 //     u64 pc = 0;
 //     u64 sp = 0;
 
-//     bpf_probe_read_user(&pc, sizeof(pc), &regs->pc);
-//     bpf_probe_read_user(&sp, sizeof(sp), &regs->sp);
+//     bpf_probe_read(&pc, sizeof(pc), &regs->pc);
+//     bpf_probe_read(&sp, sizeof(sp), &regs->sp);
 //     int pid = bpf_get_current_pid_tgid() >> 32;
 //     // // save_to_submit_buf(p.event, (void *) &pc, sizeof(u64), 2);
 //     // // save_to_submit_buf(p.event, (void *) &sp, sizeof(u64), 3);

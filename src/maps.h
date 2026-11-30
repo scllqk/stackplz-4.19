@@ -1,7 +1,7 @@
 #ifndef __MAPS_H__
 #define __MAPS_H__
 
-#include "vmlinux_510.h"
+#include "vmlinux_419.h"
 #include "bpf/bpf_helpers.h"
 #include "types.h"
 

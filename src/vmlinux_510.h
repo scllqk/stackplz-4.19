@@ -1777,12 +1777,9 @@ struct pid_namespace {
 };
 
 struct pid {
-	refcount_t count;
+	atomic_t count;
 	unsigned int level;
-	spinlock_t lock;
 	struct hlist_head tasks[4];
-	struct hlist_head inodes;
-	wait_queue_head_t wait_pidfd;
 	struct callback_head rcu;
 	struct upid numbers[1];
 };

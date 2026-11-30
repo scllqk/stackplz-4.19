@@ -93,7 +93,8 @@ func (this *MSyscall) setupManagerOptions() {
             DefaultKProbeMaxActive: 512,
             VerifierOptions: ebpf.CollectionOptions{
                 Programs: ebpf.ProgramOptions{
-                    LogSize:     2097152,
+                    LogSize: 8388608,
+                    LogLevel:    1,
                     KernelTypes: spec,
                 },
             },
@@ -107,7 +108,7 @@ func (this *MSyscall) setupManagerOptions() {
             DefaultKProbeMaxActive: 512,
             VerifierOptions: ebpf.CollectionOptions{
                 Programs: ebpf.ProgramOptions{
-                    LogSize: 2097152,
+                    LogSize: 8388608,
                 },
             },
             RLimit: &unix.Rlimit{

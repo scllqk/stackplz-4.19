@@ -10,10 +10,6 @@ require (
 	golang.org/x/sys v0.8.0
 )
 
-replace github.com/cilium/ebpf => ../ebpf
-
-replace github.com/ehids/ebpfmanager => ../ebpfmanager
-
 require (
 	github.com/avast/retry-go v3.0.0+incompatible // indirect
 	github.com/florianl/go-tc v0.4.0 // indirect
@@ -31,3 +27,7 @@ require (
 	golang.org/x/exp v0.0.0-20230224173230-c95f2b4c22f2
 	golang.org/x/net v0.10.0 // indirect
 )
+
+replace github.com/cilium/ebpf => /home/qk/ebpf
+
+replace github.com/ehids/ebpfmanager => /home/qk/ebpfmanager

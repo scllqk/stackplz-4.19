@@ -107,18 +107,18 @@ int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
     // READ_KERN 好像有问题
     u64 lr = 0;
     if(filter->is_32bit) {
-        bpf_probe_read_kernel(&lr, sizeof(lr), &regs->regs[14]);
+        bpf_probe_read(&lr, sizeof(lr), &regs->regs[14]);
         save_to_submit_buf(p.event, (void *) &lr, sizeof(u64), 1);
     }
     else {
-        bpf_probe_read_kernel(&lr, sizeof(lr), &regs->regs[30]);
+        bpf_probe_read(&lr, sizeof(lr), &regs->regs[30]);
         save_to_submit_buf(p.event, (void *) &lr, sizeof(u64), 1);
     }
     u64 sp = 0;
-    bpf_probe_read_kernel(&sp, sizeof(sp), &regs->sp);
+    bpf_probe_read(&sp, sizeof(sp), &regs->sp);
     save_to_submit_buf(p.event, (void *) &sp, sizeof(u64), 2);
     u64 pc = 0;
-    bpf_probe_read_kernel(&pc, sizeof(pc), &regs->pc);
+    bpf_probe_read(&pc, sizeof(pc), &regs->pc);
     save_to_submit_buf(p.event, (void *) &pc, sizeof(u64), 3);
 
     int ctx_index = 0;
@@ -142,13 +142,13 @@ int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
 
     events_perf_submit(&p, SYSCALL_ENTER);
     if (filter->signal > 0) {
-        bpf_send_signal(filter->signal);
+        // bpf_send_signal not available on 4.19
     }
     if (filter->tsignal > 0) {
-        bpf_send_signal_thread(filter->tsignal);
+        // bpf_send_signal_thread not available on 4.19
     }
     if (point_args->signal > 0) {
-        bpf_send_signal_thread(point_args->signal);
+        // bpf_send_signal_thread not available on 4.19
     }
     return 0;
 }
@@ -221,6 +221,10 @@ int raw_syscalls_sys_exit(struct bpf_raw_tracepoint_args* ctx) {
     events_perf_submit(&p, SYSCALL_EXIT);
     return 0;
 }
+
+
+// bpf_printk debug use
+// echo 1 > /sys/kernel/tracing/tracing_on
 
 
 // bpf_printk debug use

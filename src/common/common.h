@@ -4,7 +4,7 @@
 #include "bpf_helpers.h"
 #include "maps.h"
 
-#include <vmlinux_510.h>
+#include "vmlinux_419.h"
 
 // helper macros for branch prediction
 #ifndef likely
@@ -31,7 +31,7 @@
     ({                                                                                         \
         typeof(ptr) _val;                                                                      \
         __builtin_memset((void *) &_val, 0, sizeof(_val));                                     \
-        bpf_probe_read_user((void *) &_val, sizeof(_val), &ptr);                               \
+        bpf_probe_read((void *) &_val, sizeof(_val), &ptr);                               \
         _val;                                                                                  \
     })
 

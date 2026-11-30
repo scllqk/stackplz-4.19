@@ -1,17 +1,19 @@
 #ifndef __STACKPLZ_TASK_H__
 #define __STACKPLZ_TASK_H__
 
-#include "vmlinux_510.h"
+#include "vmlinux_419.h"
 
 #include "bpf_core_read.h"
 #include "bpf_helpers.h"
 #include "common/common.h"
 
+/* OnePlus 4.19 (kebab) uses the 4.14-style pid linkage: task->thread_pid
+ * is the struct pid* directly; there is NO task->pids[] array. */
 static __always_inline u32 get_task_pid_vnr(struct task_struct *task)
 {
     unsigned int level = 0;
     struct pid *pid = NULL;
-    pid = READ_KERN(task->pids[PIDTYPE_PID].pid);
+    pid = READ_KERN(task->thread_pid);
     level = READ_KERN(pid->level);
     return READ_KERN(pid->numbers[level].nr);
 }

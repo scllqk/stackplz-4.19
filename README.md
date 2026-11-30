@@ -397,6 +397,17 @@ coral:/data/local/tmp # readelf -s /apex/com.android.runtime/lib64/bionic/libc.s
 
 不过目前`estrace`的全部功能已经在stackplz中实现，不日将存档
 
+# 4.19 内核适配
+
+在 `kernel414` 基础上完成了 Android 4.19 / arm64 的适配，走 `raw_tracepoint/sys_enter`，不依赖 `CONFIG_FTRACE_SYSCALLS`。
+
+改动清单、验证方法和真机字段偏移见 [PATCHES_FOR_4.19.md](PATCHES_FOR_4.19.md)；内容包括：
+
+- 自写 `src/vmlinux_419.h`（真机逐字节验算，含 OnePlus 源码树与运行内核的偏移漂移）
+- `bpf_probe_read_user/_kernel` → `bpf_probe_read`
+- 4.19 verifier 限制：单函数 4096 条指令、无变量界循环，`utils.h` 改为 `#pragma unroll` + `__noinline`
+- `bpf_send_signal` 不可用（内核无此 helper），`--kill/--signal` 在 4.19 上不可用
+
 # Ref
 
 本项目参考了以下项目和文章：

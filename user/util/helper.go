@@ -154,7 +154,9 @@ func Get_PackageInfos() *PackageInfos {
 	// /data/system/packages.list
 	content, err := ioutil.ReadFile("/data/system/packages.list")
 	if err != nil {
-		panic(err)
+		// 4.19: SELinux may transiently deny even root; callers handle empty
+		fmt.Printf("warning: Get_PackageInfos failed: %v\n", err)
+		return &PackageInfos{}
 	}
 	var pis PackageInfos
 	lines := strings.TrimSpace(string(content))
