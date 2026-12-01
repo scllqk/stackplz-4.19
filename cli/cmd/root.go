@@ -66,6 +66,13 @@ func NewLogger(log_path string) *log.Logger {
         }
         // 每次写完立刻落盘：设备硬挂死时缓冲数据会连同目录项一起丢失，
         // 现场就再也拿不回来了（ext4 延迟分配）。诊断优先于性能。
+        // 注意：fsync 文件不保证目录项持久，必须单独 fsync 父目录，
+        // 否则复位后文件可能整个消失（实测踩过）。
+        _ = f.Sync()
+        if dir, derr := os.Open(filepath.Dir(log_path)); derr == nil {
+            _ = dir.Sync()
+            _ = dir.Close()
+        }
         sw := &syncWriter{f: f}
         if gconfig.Quiet {
             // 直接设置 则不会输出到终端
