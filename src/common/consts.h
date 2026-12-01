@@ -8,13 +8,9 @@
 #define MAX_LOOP_COUNT 32
 #define MAX_STRCMP_LEN 256
 
-#if defined(__MODULE_STACK)
-    #define MAX_OP_COUNT 32
-#elif defined(__MODULE_SYSCALL)
-    #define MAX_OP_COUNT 32
-#else
-    #define MAX_OP_COUNT 32
-#endif
+/* 32 次全内联的 op 分派会让验证器状态爆炸（日志 8MB 仍被截断）。
+ * 本内核上改为 8，配合"无 bpf-to-bpf 调用"的要求。 */
+#define MAX_OP_COUNT 8
 
 // clang-format off
 #define MAX_PERCPU_BUFSIZE (1 << 15)  // set by the kernel as an upper bound
