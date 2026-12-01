@@ -14,7 +14,7 @@
 // {
 //     long ret = 0;
 //     program_data_t p = {};
-//     if (!init_program_data(&p, ctx))
+//     if (!init_program_data(&p, regs))
 //         return 0;
 
 //     struct task_struct *parent = (struct task_struct *) ctx->args[0];
@@ -59,11 +59,15 @@
 //     return 0;
 // }
 
-SEC("raw_tracepoint/sys_enter")
-int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
+/* 挂载点由用户态按调用号动态指定（__arm64_sys_<name>），section 名只用于
+ * 让加载器识别程序类型，实际 attach 目标以 link.Kprobe 为准。
+ * 不再使用 raw_syscalls 全局 tracepoint：那会在每次系统调用上触发，
+ * 数量级差三个数量级，而且和 KernelPatch 的内联 hook 抢同一条路径。 */
+SEC("kprobe/__arm64_sys_openat")
+int kprobe_sys_enter(struct pt_regs *regs) {
     mystic_stat_inc(MYSTIC_STAT_ENTER_RUN);
     program_data_t p = {};
-    if (!init_program_data(&p, ctx)) {
+    if (!init_program_data(&p, regs)) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
         return 0;
     }
@@ -73,7 +77,6 @@ int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
         return 0;
     }
 
-    struct pt_regs *regs = (struct pt_regs *)(ctx->args[0]);
     u64 syscallno = READ_KERN(regs->syscallno);
     u32 sysno = (u32)syscallno;
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束
@@ -172,17 +175,16 @@ int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
     return 0;
 }
 
-SEC("raw_tracepoint/sys_exit")
-int raw_syscalls_sys_exit(struct bpf_raw_tracepoint_args* ctx) {
+SEC("kretprobe/__arm64_sys_openat")
+int kretprobe_sys_exit(struct pt_regs *regs) {
     mystic_stat_inc(MYSTIC_STAT_EXIT_RUN);
     program_data_t p = {};
-    if (!init_program_data(&p, ctx))
+    if (!init_program_data(&p, regs))
         return 0;
 
     if (!should_trace(&p))
         return 0;
 
-    struct pt_regs *regs = (struct pt_regs *)(ctx->args[0]);
     u64 syscallno = READ_KERN(regs->syscallno);
     u32 sysno = (u32)syscallno;
 

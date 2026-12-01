@@ -6,7 +6,6 @@ import (
     "errors"
     "fmt"
     "log"
-    "math"
     "path/filepath"
     "stackplz/assets"
     "stackplz/user/config"
@@ -17,16 +16,15 @@ import (
     "unsafe"
 
     "github.com/cilium/ebpf"
-    "github.com/cilium/ebpf/btf"
-    manager "github.com/ehids/ebpfmanager"
+    "github.com/cilium/ebpf/link"
     "golang.org/x/sys/unix"
 )
 
 type MSyscall struct {
     Module
-    bpfManager        *manager.Manager
-    bpfManagerOptions manager.Options
-    eventFuncMaps     map[*ebpf.Map]event.IEventStruct
+    coll          *ebpf.Collection
+    links         []link.Link
+    eventFuncMaps map[*ebpf.Map]event.IEventStruct
     eventMaps         []*ebpf.Map
 
     hookBpfFile string
@@ -46,79 +44,6 @@ func (this *MSyscall) GetConf() config.IConfig {
     return this.mconf
 }
 
-func (this *MSyscall) setupManager() error {
-    maps := []*manager.Map{}
-    probes := []*manager.Probe{}
-
-    events_map := &manager.Map{
-        Name: "events",
-    }
-    maps = append(maps, events_map)
-
-    // fork_probe := &manager.Probe{
-    //     Section:      "raw_tracepoint/sched_process_fork",
-    //     EbpfFuncName: "tracepoint__sched__sched_process_fork",
-    // }
-    // probes = append(probes, fork_probe)
-
-    // syscall hook 配置
-    sys_enter_probe := &manager.Probe{
-        Section:      "raw_tracepoint/sys_enter",
-        EbpfFuncName: "raw_syscalls_sys_enter",
-    }
-    sys_exit_probe := &manager.Probe{
-        Section:      "raw_tracepoint/sys_exit",
-        EbpfFuncName: "raw_syscalls_sys_exit",
-    }
-    probes = append(probes, sys_enter_probe)
-    probes = append(probes, sys_exit_probe)
-
-    this.bpfManager = &manager.Manager{
-        Probes: probes,
-        Maps:   maps,
-    }
-    return nil
-}
-
-func (this *MSyscall) setupManagerOptions() {
-    // 对于没有开启 CONFIG_DEBUG_INFO_BTF 的加载额外的 btf.Spec
-    if this.mconf.ExternalBTF != "" {
-        byteBuf, err := assets.Asset("user/assets/" + this.mconf.ExternalBTF)
-        if err != nil {
-            this.logger.Fatalf("[setupManagerOptions] failed, err:%v", err)
-            return
-        }
-        spec, err := btf.LoadSpecFromReader((bytes.NewReader(byteBuf)))
-
-        this.bpfManagerOptions = manager.Options{
-            DefaultKProbeMaxActive: 512,
-            VerifierOptions: ebpf.CollectionOptions{
-                Programs: ebpf.ProgramOptions{
-                    LogSize: 8388608,
-                    LogLevel:    1,
-                    KernelTypes: spec,
-                },
-            },
-            RLimit: &unix.Rlimit{
-                Cur: math.MaxUint64,
-                Max: math.MaxUint64,
-            },
-        }
-    } else {
-        this.bpfManagerOptions = manager.Options{
-            DefaultKProbeMaxActive: 512,
-            VerifierOptions: ebpf.CollectionOptions{
-                Programs: ebpf.ProgramOptions{
-                    LogSize: 8388608,
-                },
-            },
-            RLimit: &unix.Rlimit{
-                Cur: math.MaxUint64,
-                Max: math.MaxUint64,
-            },
-        }
-    }
-}
 
 func (this *MSyscall) Start() error {
     return this.start()
@@ -132,50 +57,103 @@ func (this *MSyscall) Clone() IModule {
 }
 
 func (this *MSyscall) start() error {
-    // 初始化相关设置
-    err := this.setupManager()
-    if err != nil {
-        return err
-    }
-    this.setupManagerOptions()
-
     // 从assets中获取eBPF程序的二进制数据
     var bpfFileName = filepath.Join("user/assets", this.hookBpfFile)
     byteBuf, err := assets.Asset(bpfFileName)
-
     if err != nil {
         return fmt.Errorf("%s\tcouldn't find asset %v .", this.Name(), err)
     }
 
-    // 初始化 bpfManager 循环次数越多这一步耗时越长
-    if err = this.bpfManager.InitWithOptions(bytes.NewReader(byteBuf), this.bpfManagerOptions); err != nil {
-        return fmt.Errorf("couldn't init manager %v", err)
+    _ = unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY})
+
+    spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(byteBuf))
+    if err != nil {
+        return fmt.Errorf("%s\tload spec failed: %v", this.Name(), err)
     }
+    coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
+        Programs: ebpf.ProgramOptions{LogSize: 1 << 20},
+    })
+    if err != nil {
+        return fmt.Errorf("%s\tload programs failed: %v", this.Name(), err)
+    }
+    this.coll = coll
+
     // 把运行期布局写进这个 BPF 对象的 layout_map
-    if err = util.ApplyToManager(this.bpfManager); err != nil {
+    if err = util.ApplyToCollection(coll); err != nil {
+        coll.Close()
         return fmt.Errorf("%s\tapply layout failed: %v", this.Name(), err)
+    }
+
+    // 通过更新 BPF_MAP_TYPE_HASH 类型的 map 实现过滤设定的同步
+    if err = this.updateFilter(); err != nil {
+        coll.Close()
+        return err
+    }
+
+    // 按调用号挂 kprobe/kretprobe，只在我们关心的系统调用上触发
+    if err = this.attachSyscalls(); err != nil {
+        coll.Close()
+        return err
     }
 
     // 计数看门狗：零事件时靠这组计数区分"程序没挂上"和"被过滤器拒了"
     go this.watchStats()
 
-    // 启动 bpfManager
-    if err = this.bpfManager.Start(); err != nil {
-        return fmt.Errorf("couldn't start bootstrap manager %v .", err)
-    }
-
-    // 通过更新 BPF_MAP_TYPE_HASH 类型的 map 实现过滤设定的同步
-    err = this.updateFilter()
-    if err != nil {
-        return err
-    }
-
     // 加载map信息，设置eventFuncMaps，给不同的事件指定处理事件数据的函数
-    err = this.initDecodeFun()
-    if err != nil {
-        return err
+    return this.initDecodeFun()
+}
+
+// attachSyscalls 把同一个 BPF 程序挂到每个目标系统调用的内核包装函数上。
+// __arm64_sys_<name> 的第一个参数就是 syscall 的 pt_regs，和 raw tracepoint
+// 拿到的是同一份寄存器，所以参数解析逻辑可以原样复用。
+func (this *MSyscall) attachSyscalls() error {
+    enterProg, ok := this.coll.Programs["kprobe_sys_enter"]
+    if !ok {
+        return fmt.Errorf("%s\tprogram kprobe_sys_enter not found", this.Name())
+    }
+    exitProg, ok := this.coll.Programs["kretprobe_sys_exit"]
+    if !ok {
+        return fmt.Errorf("%s\tprogram kretprobe_sys_exit not found", this.Name())
     }
 
+    attached := 0
+    for _, nr := range this.mconf.SysCallConf.SysWhitelist {
+        point := config.GetSyscallPointByNR(nr)
+        if point == nil {
+            continue
+        }
+        symbol := "__arm64_sys_" + point.Name
+        kl, err := link.Kprobe(symbol, enterProg, nil)
+        if err != nil {
+            this.logger.Printf("%s\tskip %s: %v", this.Name(), symbol, err)
+            continue
+        }
+        this.links = append(this.links, kl)
+
+        kr, err := link.Kretprobe(symbol, exitProg, nil)
+        if err != nil {
+            this.logger.Printf("%s\tskip kretprobe %s: %v", this.Name(), symbol, err)
+            continue
+        }
+        this.links = append(this.links, kr)
+        attached++
+    }
+    if attached == 0 {
+        return fmt.Errorf("%s\t没有成功挂上任何系统调用", this.Name())
+    }
+    this.logger.Printf("%s\tsyscall kprobe attached: %d", this.Name(), attached)
+    return nil
+}
+
+func (this *MSyscall) Stop() error {
+    for _, l := range this.links {
+        _ = l.Close()
+    }
+    this.links = nil
+    if this.coll != nil {
+        this.coll.Close()
+        this.coll = nil
+    }
     return nil
 }
 
@@ -457,14 +435,14 @@ func (this *MSyscall) initDecodeFun() error {
 }
 
 func (this *MSyscall) FindMap(map_name string) (*ebpf.Map, error) {
-    em, found, err := this.bpfManager.GetMap(map_name)
-    if err != nil {
-        return em, err
+    if this.coll == nil {
+        return nil, errors.New("collection not loaded")
     }
+    em, found := this.coll.Maps[map_name]
     if !found {
-        return em, errors.New(fmt.Sprintf("cannot find map:%s", map_name))
+        return nil, fmt.Errorf("cannot find map:%s", map_name)
     }
-    return em, err
+    return em, nil
 }
 
 func (this *MSyscall) Events() []*ebpf.Map {
@@ -492,8 +470,8 @@ var statNames = []string{
 // watchStats 周期性把 stats_map 的增量写进日志。
 // 设备重启时最后一行就是现场：如果 enter_run 一直是 0，说明程序根本没触发。
 func (this *MSyscall) watchStats() {
-    m, found, err := this.bpfManager.GetMap("stats_map")
-    if err != nil || !found || m == nil {
+    m, err := this.FindMap("stats_map")
+    if err != nil || m == nil {
         return
     }
     type stats struct {
