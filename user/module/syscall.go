@@ -13,6 +13,7 @@ import (
     "stackplz/user/event"
     "stackplz/user/util"
     "strings"
+    "time"
     "unsafe"
 
     "github.com/cilium/ebpf"
@@ -154,6 +155,9 @@ func (this *MSyscall) start() error {
     if err = util.ApplyToManager(this.bpfManager); err != nil {
         return fmt.Errorf("%s\tapply layout failed: %v", this.Name(), err)
     }
+
+    // 计数看门狗：零事件时靠这组计数区分"程序没挂上"和"被过滤器拒了"
+    go this.watchStats()
 
     // 启动 bpfManager
     if err = this.bpfManager.Start(); err != nil {
@@ -477,4 +481,51 @@ func init() {
     mod.name = MODULE_NAME_SYSCALL
     mod.mType = PROBE_TYPE_TRACEPOINT
     Register(mod)
+}
+
+var statNames = []string{
+    "enter_run", "enter_init_fail", "enter_filtered", "enter_no_point",
+    "enter_no_conf", "enter_not_listed", "enter_blacklist", "enter_submitted",
+    "exit_run", "exit_submitted", "selftest_run",
+}
+
+// watchStats 周期性把 stats_map 的增量写进日志。
+// 设备重启时最后一行就是现场：如果 enter_run 一直是 0，说明程序根本没触发。
+func (this *MSyscall) watchStats() {
+    m, found, err := this.bpfManager.GetMap("stats_map")
+    if err != nil || !found || m == nil {
+        return
+    }
+    type stats struct {
+        C [16]uint64
+    }
+    tick := time.NewTicker(2 * time.Second)
+    defer tick.Stop()
+    var prev stats
+    for {
+        select {
+        case <-this.ctx.Done():
+            return
+        case <-tick.C:
+            var s stats
+            if err := m.Lookup(uint32(0), &s); err != nil {
+                continue
+            }
+            if s == prev {
+                continue
+            }
+            prev = s
+            if this.mconf != nil && this.mconf.Debug {
+                parts := make([]string, 0, len(statNames))
+                for i, n := range statNames {
+                    if i < len(s.C) && s.C[i] != 0 {
+                        parts = append(parts, fmt.Sprintf("%s=%d", n, s.C[i]))
+                    }
+                }
+                if len(parts) > 0 {
+                    this.logger.Printf("stats: %s", strings.Join(parts, " "))
+                }
+            }
+        }
+    }
 }
