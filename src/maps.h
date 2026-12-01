@@ -46,6 +46,7 @@ BPF_ARRAY(str_buf_gen, str_buf_t, 1);
 BPF_LRU_HASH(str_buf_map, u64, str_buf_t, 256);
 BPF_PERCPU_ARRAY(event_data_map, event_data_t, 1);
 BPF_PERCPU_ARRAY(op_ctx_map, op_ctx_t, 2);
+BPF_ARRAY(dbg_marks, u64, 1);   // 调试打点计数器，限制 printk 总量
 BPF_HASH(op_list, u32, op_config_t, 256);
 BPF_HASH(uprobe_point_args, u32, point_args_t, 6);
 BPF_HASH(sysenter_point_args, u32, point_args_t, 512);

@@ -38,6 +38,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         return 0;
     }
     mystic_stat_inc(MYSTIC_STAT_ENTER_POINT_HIT);
+    dbg_stage(1);
 
     u32 filter_key = 0;
     common_filter_t *filter = bpf_map_lookup_elem(&common_filter, &filter_key);
@@ -73,10 +74,13 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     saved_regs.args[4] = READ_KERN(sys_regs->regs[4]);
     saved_regs.args[5] = READ_KERN(sys_regs->regs[5]);
     saved_regs.nr = sysno;
+    dbg_stage(2);
     save_args(&saved_regs, SYSCALL_ENTER);
+    dbg_stage(3);
 
     // event->context 已经有进程的信息了
     save_to_submit_buf(p->event, (void *)&sysno, sizeof(u32), 0);
+    dbg_stage(4);
 
     // 先获取 lr sp pc 并发送 这样可以尽早计算调用来源情况
     u64 lr = 0;
@@ -87,6 +91,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         bpf_probe_read(&lr, sizeof(lr), &sys_regs->regs[30]);
         save_to_submit_buf(p->event, (void *)&lr, sizeof(u64), 1);
     }
+    dbg_stage(5);
     u64 sp = 0;
     bpf_probe_read(&sp, sizeof(sp), &sys_regs->sp);
     save_to_submit_buf(p->event, (void *)&sp, sizeof(u64), 2);
@@ -94,6 +99,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     bpf_probe_read(&pc, sizeof(pc), &sys_regs->pc);
     save_to_submit_buf(p->event, (void *)&pc, sizeof(u64), 3);
 
+    dbg_stage(6);
     if (filter->trace_mode == TRACE_NO_PARSE) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
         return 0;
@@ -111,7 +117,9 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     op_ctx->save_index = 4;
     op_ctx->op_key_index = 0;
 
+    dbg_stage(7);
     read_args(p, point_args, op_ctx, sys_regs);
+    dbg_stage(8);
 
     if (op_ctx->skip_flag) {
         op_ctx->skip_flag = 0;
@@ -128,6 +136,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
         return 0;
     }
+    dbg_stage(9);
     mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(p, SYSCALL_ENTER);
     return 0;
@@ -188,6 +197,19 @@ static __always_inline int sys_exit_body(program_data_t *p, struct pt_regs *sys_
     mystic_stat_inc(MYSTIC_STAT_EXIT_SUBMITTED);
     events_perf_submit(p, SYSCALL_EXIT);
     return 0;
+}
+
+/* 打点：trace_printk 只在总次数小于 CAP 时输出，避免刷屏。
+ * 设备硬挂死时，trace_pipe 上最后一条 STAGE 就是死亡点。 */
+#define DBG_CAP 24
+static __always_inline void dbg_stage(u32 n)
+{
+    u32 k = 0;
+    u64 *c = bpf_map_lookup_elem(&dbg_marks, &k);
+    if (c == NULL) return;
+    if (*c >= DBG_CAP) return;
+    *c += 1;
+    bpf_printk("STAGE %d", n);
 }
 
 /* ---- kprobe：按调用号精确挂载，触发量最小 ---- */
