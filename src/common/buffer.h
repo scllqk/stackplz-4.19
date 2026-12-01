@@ -5,6 +5,9 @@
 
 #define barrier()		asm volatile("" ::: "memory")
 
+#ifndef DBG_CAP
+#define DBG_CAP 64
+#endif
 /* 调试打点：用 dbg_marks 计数限制总量，配合 tracing_on + trace_pipe 定位挂死点 */
 static __always_inline void dbg_stage(u32 n)
 {
