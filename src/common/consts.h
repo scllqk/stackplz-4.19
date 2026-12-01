@@ -46,6 +46,8 @@
 /* 逐级隔离：只做过滤（不解析参数） / 解析参数但不提交事件 */
 #define TRACE_FILTER_ONLY 10
 #define TRACE_NO_SUBMIT 11
+/* 只做 point 命中 + 保存寄存器（读 pt_regs），不进参数解析 */
+#define TRACE_NO_PARSE 12
 
 enum buf_idx_e
 {

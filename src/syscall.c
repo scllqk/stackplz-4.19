@@ -94,6 +94,11 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     bpf_probe_read(&pc, sizeof(pc), &sys_regs->pc);
     save_to_submit_buf(p->event, (void *)&pc, sizeof(u64), 3);
 
+    if (filter->trace_mode == TRACE_NO_PARSE) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
+        return 0;
+    }
+
     int ctx_index = 0;
     op_ctx_t *op_ctx = bpf_map_lookup_elem(&op_ctx_map, &ctx_index);
     if (unlikely(op_ctx == NULL)) {

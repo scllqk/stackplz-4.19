@@ -439,6 +439,8 @@ func runFunc(command *cobra.Command, args []string) {
         mconfig.SysCallConf.TraceMode = config.TRACE_FILTER_ONLY
     case 2:
         mconfig.SysCallConf.TraceMode = config.TRACE_NO_SUBMIT
+    case 3:
+        mconfig.SysCallConf.TraceMode = config.TRACE_NO_PARSE
     }
     if gconfig.ProbeOnly {
         mconfig.SysCallConf.TraceMode = config.TRACE_NONE
