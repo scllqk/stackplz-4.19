@@ -32,7 +32,7 @@ BPF_DEFS := $(K419DEFS)
 endif
 
 .PHONY: all
-all: ebpf_stack ebpf_syscall ebpf_perf_mmap ebpf_selftest genbtf assets build
+all: ebpf_stack ebpf_syscall ebpf_perf_mmap ebpf_selftest ebpf_offsetscan genbtf assets build
 	@echo $(shell date)
 
 
@@ -112,6 +112,23 @@ ebpf_selftest:
 	-g \
 	-o user/assets/selftest.o \
 	src/selftest.c
+
+.PHONY: ebpf_offsetscan
+ebpf_offsetscan:
+	clang \
+	-D__TARGET_ARCH_$(LINUX_ARCH) \
+	$(BPF_DEFS) \
+	--target=bpf \
+	-c \
+	-nostdlibinc \
+	-no-canonical-prefixes \
+	-O2 \
+	$(DEBUG_PRINT)	\
+	-I       libbpf/src \
+	-I       src \
+	-g \
+	-o user/assets/offsetscan.o \
+	src/offsetscan.c
 
 .PHONY: genbtf
 genbtf:

@@ -67,6 +67,9 @@ func NewLogger(log_path string) *log.Logger {
 var gconfig = config.NewGlobalConfig()
 var mconfig = config.NewModuleConfig()
 
+// 只在 --scan-offsets 时使用：在运行内核上扫描 task_struct 真实偏移
+var scanOffsets bool
+
 var rootCmd = &cobra.Command{
     Use:               "stackplz",
     Short:             "打印堆栈信息，目前仅支持5.10+内核，出现崩溃请升级系统版本",
@@ -115,6 +118,14 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
         }
         // 静态偏移必须和运行内核一致。不一致时读到的 pid/comm 全是垃圾，
         // 继续跑只会浪费时间和产生误导性结果，所以直接拒绝启动。
+        if scanOffsets {
+            out, serr := util.ScanOffsets()
+            if serr != nil {
+                logger.Fatalf("offset scan failed: %v", serr)
+            }
+            fmt.Printf("%s\n", out)
+            os.Exit(0)
+        }
         if msg, serr := util.LayoutSelfTest(); serr != nil {
             logger.Fatalf("layout self-test failed, refusing to run: %v", serr)
         } else {
@@ -624,6 +635,7 @@ func init() {
     cobra.EnablePrefixMatching = false
     // 考虑到外部库更新 每个版本首次运行前 都应该执行一次
     rootCmd.PersistentFlags().BoolVar(&gconfig.Prepare, "prepare", false, "prepare libs")
+    rootCmd.PersistentFlags().BoolVar(&scanOffsets, "scan-offsets", false, "scan task_struct offsets on the running kernel and exit")
     // 过滤设定
     rootCmd.PersistentFlags().StringVarP(&gconfig.Name, "name", "n", "", "must set uid or package name")
 
