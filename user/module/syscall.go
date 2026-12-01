@@ -84,7 +84,7 @@ func (this *MSyscall) start() error {
         delete(spec.Programs, "raw_sys_exit")
     }
     coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
-        Programs: ebpf.ProgramOptions{LogLevel: 2, LogSize: 64 << 20},
+        Programs: ebpf.ProgramOptions{LogLevel: 1, LogSize: 64 << 20},
     })
     if err != nil {
         return fmt.Errorf("%s\tload programs failed: %v", this.Name(), err)
