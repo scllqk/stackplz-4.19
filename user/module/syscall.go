@@ -218,7 +218,10 @@ func (this *MSyscall) update_map(map_name string, filter_key uint32, filter_valu
         panic(fmt.Sprintf("update [%s] failed, err:%v", map_name, err))
     }
     if this.mconf.Debug {
-        this.logger.Printf("update %s success", map_name)
+        this.logger.Printf("update %s success, count:%d, whitelist:%d, trace_mode:%d",
+            map_name, len(syscall_Points), len(this.mconf.SysCallConf.SysWhitelist), this.mconf.SysCallConf.TraceMode)
+        util.Kmsgf("point_args %s count=%d whitelist=%d mode=%d", map_name, len(syscall_Points),
+            len(this.mconf.SysCallConf.SysWhitelist), this.mconf.SysCallConf.TraceMode)
     }
 }
 
