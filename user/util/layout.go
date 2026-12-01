@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/ehids/ebpfmanager"
+	manager "github.com/ehids/ebpfmanager"
 	"github.com/cilium/ebpf"
 )
 
@@ -52,7 +52,7 @@ func ApplyToCollection(coll *ebpf.Collection) error {
 }
 
 // ApplyToManager 给 ebpfmanager 加载的对象下发布局。
-func ApplyToManager(m *ebpfmanager.Manager) error {
+func ApplyToManager(m *manager.Manager) error {
 	bpfMap, found, err := m.GetMap("layout_map")
 	if err != nil {
 		return fmt.Errorf("取 layout_map 失败: %v", err)
