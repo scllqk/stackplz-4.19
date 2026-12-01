@@ -65,6 +65,10 @@ func LayoutSelfTest() (string, error) {
 	defer coll.Close()
 
 	pid := uint32(os.Getpid())
+	// 自检校验的就是这份运行时布局，先下发再触发采样
+	if err := ApplyToCollection(coll); err != nil {
+		return "", fmt.Errorf("selftest: apply layout failed: %v", err)
+	}
 	if err := coll.Maps["selftest_target"].Put(uint32(0), &pid); err != nil {
 		return "", fmt.Errorf("selftest: set target pid failed: %v", err)
 	}

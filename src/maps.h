@@ -4,6 +4,7 @@
 #include "vmlinux_419.h"
 #include "bpf/bpf_helpers.h"
 #include "types.h"
+#include "layout_types.h"
 
 #define BPF_MAP(_name, _type, _key_type, _value_type, _max_entries)                                \
     struct {                                                                                       \

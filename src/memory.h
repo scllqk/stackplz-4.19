@@ -4,10 +4,14 @@
 // #include "vmlinux_510.h"
 // #include "bpf_helpers.h"
 #include "common/common.h"
+#include "common/layout.h"
 
 static __always_inline struct mm_struct *get_mm_from_task(struct task_struct *task)
 {
-    return READ_KERN(task->mm);
+    struct mystic_offsets *L = mystic_layout();
+    if (!L || !L->valid)
+        return NULL;
+    return (struct mm_struct *)kread_u64((u64)task, L->mm);
 }
 
 static __always_inline unsigned long get_arg_start_from_mm(struct mm_struct *mm)

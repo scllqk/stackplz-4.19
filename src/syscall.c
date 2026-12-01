@@ -7,6 +7,7 @@
 #include "common/consts.h"
 #include "common/context.h"
 #include "common/filtering.h"
+#include "common/layout.h"
 
 // SEC("raw_tracepoint/sched_process_fork")
 // int tracepoint__sched__sched_process_fork(struct bpf_raw_tracepoint_args *ctx)
@@ -60,35 +61,52 @@
 
 SEC("raw_tracepoint/sys_enter")
 int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
+    mystic_stat_inc(MYSTIC_STAT_ENTER_RUN);
     program_data_t p = {};
-    if (!init_program_data(&p, ctx))
+    if (!init_program_data(&p, ctx)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
         return 0;
+    }
 
-    if (!should_trace(&p))
+    if (!should_trace(&p)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_FILTERED);
         return 0;
+    }
 
     struct pt_regs *regs = (struct pt_regs *)(ctx->args[0]);
     u64 syscallno = READ_KERN(regs->syscallno);
     u32 sysno = (u32)syscallno;
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束
     point_args_t* point_args = bpf_map_lookup_elem(&sysenter_point_args, &sysno);
-    if (unlikely(point_args == NULL)) return 0;
+    if (unlikely(point_args == NULL)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_NO_POINT);
+        return 0;
+    }
 
     u32 filter_key = 0;
     common_filter_t* filter = bpf_map_lookup_elem(&common_filter, &filter_key);
-    if (unlikely(filter == NULL)) return 0;
+    if (unlikely(filter == NULL)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_NO_CONF);
+        return 0;
+    }
 
     if (filter->trace_mode == TRACE_COMMON) {
         // 非 追踪全部syscall模式
         u32 sysno_whitelist_key = sysno + SYS_WHITELIST_START;
         u32 *sysno_whitelist_value = bpf_map_lookup_elem(&common_list, &sysno_whitelist_key);
-        if (unlikely(sysno_whitelist_value == NULL)) return 0;
+        if (unlikely(sysno_whitelist_value == NULL)) {
+            mystic_stat_inc(MYSTIC_STAT_ENTER_NOT_LISTED);
+            return 0;
+        }
     }
 
     // 黑名单同样对 追踪全部syscall模式 有效
     u32 sysno_blacklist_key = sysno + SYS_BLACKLIST_START;
     u32 *sysno_blacklist_value = bpf_map_lookup_elem(&common_list, &sysno_blacklist_key);
-    if (unlikely(sysno_blacklist_value != NULL)) return 0;
+    if (unlikely(sysno_blacklist_value != NULL)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_BLACKLIST);
+        return 0;
+    }
 
     // 保存寄存器应该放到所有过滤完成之后
     args_t saved_regs = {};
@@ -140,6 +158,7 @@ int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
         return 0;
     }
 
+    mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(&p, SYSCALL_ENTER);
     if (filter->signal > 0) {
         // bpf_send_signal not available on 4.19
@@ -155,7 +174,7 @@ int raw_syscalls_sys_enter(struct bpf_raw_tracepoint_args* ctx) {
 
 SEC("raw_tracepoint/sys_exit")
 int raw_syscalls_sys_exit(struct bpf_raw_tracepoint_args* ctx) {
-
+    mystic_stat_inc(MYSTIC_STAT_EXIT_RUN);
     program_data_t p = {};
     if (!init_program_data(&p, ctx))
         return 0;
@@ -218,6 +237,7 @@ int raw_syscalls_sys_exit(struct bpf_raw_tracepoint_args* ctx) {
     u64 ret = READ_KERN(regs->regs[0]);
     save_to_submit_buf(p.event, (void *) &ret, sizeof(ret), op_ctx->save_index);
 
+    mystic_stat_inc(MYSTIC_STAT_EXIT_SUBMITTED);
     events_perf_submit(&p, SYSCALL_EXIT);
     return 0;
 }

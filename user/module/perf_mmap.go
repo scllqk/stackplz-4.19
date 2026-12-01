@@ -1,6 +1,7 @@
 package module
 
 import (
+	"stackplz/user/util"
 	"bytes"
 	"context"
 	"errors"
@@ -100,6 +101,11 @@ func (this *PerfMMAP) start() error {
 
 	if err = this.bpfManager.InitWithOptions(bytes.NewReader(byteBuf), this.bpfManagerOptions); err != nil {
 		return fmt.Errorf("couldn't init manager %v", err)
+	}
+
+	// 把运行期布局写进这个 BPF 对象的 layout_map
+	if err = util.ApplyToManager(this.bpfManager); err != nil {
+		return fmt.Errorf("%s\tapply layout failed: %v", this.Name(), err)
 	}
 
 	if err = this.bpfManager.Start(); err != nil {

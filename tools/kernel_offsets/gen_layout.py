@@ -6,7 +6,9 @@ each one anchored at its real offset with an explicit pad. That keeps the
 header independent of every config knob / OPLUS_* macro: whatever the kernel
 was built with, the pads absorb the difference.
 
-Usage: gen_layout.py offsets.json > src/mystic_layout.h
+Usage:
+  gen_layout.py offsets.json                    # 头文件到 stdout
+  gen_layout.py offsets.json --c src/mystic_layout.h --go user/util/layout_defaults.go
 """
 import json
 import sys
@@ -38,8 +40,44 @@ def emit_struct(name, fields, out):
     out.append("")
 
 
+def emit_go(off, out_path):
+    """生成 Go 侧默认布局，和 C 头文件同一个数据源。"""
+    order = [
+        ("Pid", "task_struct.pid"),
+        ("Tgid", "task_struct.tgid"),
+        ("Comm", "task_struct.comm"),
+        ("Mm", "task_struct.mm"),
+        ("ThreadPid", "task_struct.thread_pid"),
+        ("GroupLeader", "task_struct.group_leader"),
+        ("PidLevel", "pid.level"),
+        ("PidNumbers", "pid.numbers"),
+    ]
+    lines = [
+        "package util",
+        "",
+        "// 由 tools/kernel_offsets/gen_layout.py 生成，勿手改。",
+        "// 对应 src/layout_types.h 的 struct mystic_offsets。",
+        "var DefaultLayout = Layout{",
+    ]
+    for name, key in order:
+        if key in off:
+            lines.append("\t%-12s %d," % (name+":", off[key]))
+    lines.append("\t%-12s %d," % ("UpidSize:", 16))
+    lines.append("}")
+    lines.append("")
+    open(out_path, "w").write("\n".join(lines))
+    print("wrote " + out_path, file=sys.stderr)
+
+
 def main() -> int:
-    data = json.load(open(sys.argv[1]))
+    argv = sys.argv[1:]
+    c_out = go_out = None
+    if "--c" in argv:
+        i = argv.index("--c"); c_out = argv[i+1]; del argv[i:i+2]
+    if "--go" in argv:
+        i = argv.index("--go"); go_out = argv[i+1]; del argv[i:i+2]
+
+    data = json.load(open(argv[0]))
     off = data["offsets"]
     sizes = data.get("sizes", {})
 
@@ -100,7 +138,14 @@ def main() -> int:
     out.append("")
     out.append("#endif /* __STACKPLZ_MYSTIC_LAYOUT_H__ */")
 
-    sys.stdout.write("\n".join(out) + "\n")
+    text = "\n".join(out) + "\n"
+    if c_out:
+        open(c_out, "w").write(text)
+        print("wrote " + c_out, file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    if go_out:
+        emit_go(off, go_out)
     return 0
 
 

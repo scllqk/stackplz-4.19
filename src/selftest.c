@@ -2,17 +2,17 @@
 /*
  * Layout self-test.
  *
- * Loads on the *running* kernel and proves that the static struct offsets in
- * mystic_layout.h match reality: the values read through task_struct are
- * compared (in userspace) against bpf_get_current_comm()/bpf_get_current_pid_tgid()
- * and /proc -- both of which are offset-independent.
+ * 校验的是 layout_map 里那份运行时偏移（也就是真正跑起来时每个程序用的
+ * 那份），而不是编译期某份头文件 —— 自检通过就等于程序读得对。
  *
- * Program only records the task whose tgid equals config_map[0], so it never
- * emits events and never touches other processes.
+ * 读到的 task_struct 字段在用户态和 bpf_get_current_comm() /
+ * bpf_get_current_pid_tgid() / /proc 对比，后者都和偏移无关。
  */
 #include "vmlinux_419.h"
 
 #include "bpf_helpers.h"
+#include "maps.h"
+#include "common/layout.h"
 
 struct selftest_result {
     u32 host_tgid;
@@ -54,8 +54,12 @@ int selftest_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     if ((u32)(pid_tgid >> 32) != *target)
         return 0;
 
-    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    u64 task = bpf_get_current_task();
     if (!task)
+        return 0;
+
+    struct mystic_offsets *L = mystic_layout();
+    if (!L || !L->valid)
         return 0;
 
     struct selftest_result *r = bpf_map_lookup_elem(&selftest_map, &key);
@@ -65,38 +69,27 @@ int selftest_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     r->host_tgid = pid_tgid >> 32;
     r->host_tid = (u32)pid_tgid;
 
-    /* These three reads are the ones a wrong layout would corrupt. */
-    bpf_probe_read(&r->task_pid, sizeof(r->task_pid), &task->pid);
-    bpf_probe_read(&r->task_tgid, sizeof(r->task_tgid), &task->tgid);
-    bpf_probe_read(&r->task_comm, sizeof(r->task_comm), &task->comm);
+    r->task_pid = kread_s32(task, L->pid);
+    r->task_tgid = kread_s32(task, L->tgid);
+    bpf_probe_read(&r->task_comm, sizeof(r->task_comm), (void *)(task + L->comm));
 
-    struct mm_struct *mm = NULL;
-    bpf_probe_read(&mm, sizeof(mm), &task->mm);
-    r->mm_nonzero = mm != NULL;
+    r->mm_nonzero = kread_u64(task, L->mm) != 0;
 
-    /* thread_pid -> level / numbers[0].nr is what namespace pid resolution
-     * uses; validating it catches a wrong pid/thread_pid offset. */
-    struct pid *pidp = NULL;
-    bpf_probe_read(&pidp, sizeof(pidp), &task->thread_pid);
+    /* thread_pid -> level / numbers[level].nr 是命名空间 pid 解析走的路 */
+    u64 pidp = kread_u64(task, L->thread_pid);
     if (pidp) {
-        u32 lvl = 0;
-        s32 nr = 0;
-        bpf_probe_read(&lvl, sizeof(lvl), &pidp->level);
-        bpf_probe_read(&nr, sizeof(nr), &pidp->numbers[0].nr);
+        u32 lvl = kread_u32(pidp, L->pid_level);
         r->pid_level = lvl;
-        r->thread_pid_nr = nr;
+        if (lvl <= 7)
+            r->thread_pid_nr = kread_s32(pidp, L->pid_numbers + lvl * L->upid_size);
     }
 
-    /* group_leader is what tgid resolution walks: leader->pid == process pid */
-    struct task_struct *gl = NULL;
-    bpf_probe_read(&gl, sizeof(gl), &task->group_leader);
-    if (gl) {
-        s32 gpid = 0;
-        bpf_probe_read(&gpid, sizeof(gpid), &gl->pid);
-        r->leader_pid = gpid;
-    }
+    /* group_leader->pid 就是进程 pid */
+    u64 gl = kread_u64(task, L->group_leader);
+    if (gl)
+        r->leader_pid = kread_s32(gl, L->pid);
 
-    /* Offset-independent reference values. */
+    /* 与偏移无关的参考值 */
     bpf_get_current_comm(&r->helper_comm, sizeof(r->helper_comm));
 
     r->matched = 1;
