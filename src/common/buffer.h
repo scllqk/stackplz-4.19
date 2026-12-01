@@ -28,17 +28,22 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
     if (size == 0 || size > MAX_ELEMENT_SIZE)
         return 0;
 
+    // 先读到栈上：dst 是 fp 相对地址，验证器毫无压力
+    u8 tmp[MAX_ELEMENT_SIZE] = {};
+    if (bpf_probe_read_kernel(tmp, size, ptr) != 0)
+        return 0;
+
     u32 off = event->buf_off;
     if (off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
         return 0;
 
     event->args[off] = index;
-
-    // store 之后验证器会重新从 map value 取 off（可能与 args 别名），必须重新断言
-    if (off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
-        return 0;
-    if (bpf_probe_read_kernel(&(event->args[off + 1]), size, ptr) != 0)
-        return 0;
+    // 常量上界拷贝，避免 "map_value + 变量偏移" 直接进 helper
+#pragma unroll
+    for (int i = 0; i < MAX_ELEMENT_SIZE; i++) {
+        if (i < (int)size)
+            event->args[off + 1 + i] = tmp[i];
+    }
 
     event->buf_off = off + size + 1;
     event->context.argnum++;
