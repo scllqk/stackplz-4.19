@@ -354,6 +354,7 @@ static __noinline int dispatch_op(program_data_t *p, op_config_t *op, op_ctx_t *
 static __noinline u32 read_args(program_data_t* p, point_args_t* point_args, op_ctx_t* op_ctx, struct pt_regs* regs) {
     STAGE(30);
     int zero = 0;
+    STAGE(35);   // 切分点：N=8 到此为止（不碰 op_list），N=9 才执行下面的查表
     // op_config_t* op = NULL;
     op_config_t* op = bpf_map_lookup_elem(&op_list, &zero);
     STAGE(31);   // 首次 op_list 查表完成
