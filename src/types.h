@@ -13,6 +13,9 @@ typedef struct common_filter {
     /* 1 = 禁止读用户内存（本内核上 bpf_probe_read* 读用户地址会硬挂死），
      * 相关参数留空占位，保证事件结构不变 */
     u32 no_user_read;
+    /* 诊断用：>0 时执行到该 stage 号就提前返回（0=不限制）。
+     * 用来在会硬挂死的路径上做安全二分。 */
+    u32 max_stage;
 } common_filter_t;
 
 typedef struct args {

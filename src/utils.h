@@ -43,9 +43,9 @@ static __noinline int op_read_reg(op_config_t *op, op_ctx_t *op_ctx, struct pt_r
     if (op_ctx->reg_index == 0) {
         op_ctx->reg_value = op_ctx->reg_0;
     } else {
-        dbg_stage(50);
+        STAGE(50);
         op_ctx->reg_value = READ_KERN(regs->regs[op_ctx->reg_index]);
-        dbg_stage(51);
+        STAGE(51);
     }
     return 0;
 }
@@ -139,7 +139,7 @@ static __noinline int op_filter_string(op_config_t *op, op_ctx_t *op_ctx)
 
 static __noinline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
 {
-    dbg_stage(150);
+    STAGE(150);
     if (user_read_blocked()) {
         save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
         op_ctx->save_index += 1;
@@ -148,9 +148,9 @@ static __noinline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
     // fix memory tag
     op_ctx->read_addr = op_ctx->read_addr & 0xffffffffffff;
     u32 old_off = p->event->buf_off;
-    dbg_stage(151);
+    STAGE(151);
     int save_string_status = save_str_to_buf(p->event, (void*) op_ctx->read_addr, op_ctx->save_index);
-    dbg_stage(152);
+    STAGE(152);
     if (save_string_status == 0) {
         // 失败的情况存一个空数据 暂时没有遇到 有待测试
         save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
@@ -345,18 +345,18 @@ static __noinline int dispatch_op(program_data_t *p, op_config_t *op, op_ctx_t *
                     default:
                         break;
                 }
-    dbg_stage(140);   // switch 处理完毕
+    STAGE(140);   // switch 处理完毕
     // 黑名单不用读完 直接结束
     if (op_ctx->match_blacklist == 1) return 1;
     return 0;
 }
 
 static __noinline u32 read_args(program_data_t* p, point_args_t* point_args, op_ctx_t* op_ctx, struct pt_regs* regs) {
-    dbg_stage(30);
+    STAGE(30);
     int zero = 0;
     // op_config_t* op = NULL;
     op_config_t* op = bpf_map_lookup_elem(&op_list, &zero);
-    dbg_stage(31);   // 首次 op_list 查表完成
+    STAGE(31);   // 首次 op_list 查表完成
     u32 maxop = MAX_OP_COUNT;
     // u32 maxop = point_args->max_op_count;
     // if (maxop > MAX_OP_COUNT) {
@@ -372,17 +372,17 @@ static __noinline u32 read_args(program_data_t* p, point_args_t* point_args, op_
         } else {
             if (op_ctx->op_key_index >= MAX_OP_COUNT) return 0;
             u32 op_key = point_args->op_key_list[op_ctx->op_key_index];
-            dbg_stage(32);   // 取到 op_key
+            STAGE(32);   // 取到 op_key
             op = bpf_map_lookup_elem(&op_list, &op_key);
             if (unlikely(op == NULL)) return 0;
-            dbg_stage(33);   // 按 key 查到 op 配置
+            STAGE(33);   // 按 key 查到 op 配置
             op_ctx->op_code = op->code;
             op_ctx->post_code = op->post_code;
             op_ctx->op_key_index += 1;
         }
-        dbg_stage(34);   // 即将 dispatch_op
+        STAGE(34);   // 即将 dispatch_op
         int dr = dispatch_op(p, op, op_ctx, regs);
-        dbg_stage(36);   // dispatch_op 已返回
+        STAGE(36);   // dispatch_op 已返回
         if (dr < 0) return 0;
         if (dr > 0) break;
     }
@@ -397,7 +397,7 @@ static __noinline u32 read_args(program_data_t* p, point_args_t* point_args, op_
     if (op_ctx->apply_filter == 1 && op_ctx->match_whitelist == 0) {
         op_ctx->skip_flag = 1;
     }
-    dbg_stage(37);   // read_args 正常结束
+    STAGE(37);   // read_args 正常结束
     return 0;
 }
 

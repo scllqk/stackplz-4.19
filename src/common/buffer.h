@@ -9,6 +9,19 @@
 #define DBG_CAP 64
 #endif
 /* 调试打点：用 dbg_marks 计数限制总量，配合 tracing_on + trace_pipe 定位挂死点 */
+/* 诊断闸：max_stage>0 时，超过该号的 stage 直接让所在函数返回 0。
+ * 用法 STAGE(n) 只能出现在返回 int/u32 的函数里。 */
+static __always_inline int stage_blocked(u32 n)
+{
+    u32 key = 0;
+    common_filter_t *f = bpf_map_lookup_elem(&common_filter, &key);
+    if (f == NULL)
+        return 0;
+    if (f->max_stage != 0 && n > f->max_stage)
+        return 1;
+    return 0;
+}
+
 static __always_inline void dbg_stage(u32 n)
 {
     /* 只写 stats_map：工具每秒把增量刷进日志和 /dev/kmsg，
@@ -20,6 +33,11 @@ static __always_inline void dbg_stage(u32 n)
     s->c[MYSTIC_STAT_STAGE] = n;
     s->c[MYSTIC_STAT_STAGE_SEQ] += 1;
 }
+
+#define STAGE(n) do {                        \
+    if (stage_blocked(n)) return 0;          \
+    dbg_stage(n);                            \
+} while (0)
 
 /* 阻止 clang 把 "map_value + 变量偏移" 的指针计算提到判界之前。
  * 被 hoist 的指针寄存器里保留的是判界前的 umax=0xffffffff，
@@ -62,10 +80,10 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
 
     // 先读到栈上：dst 是 fp 相对地址，验证器毫无压力
     u8 tmp[MAX_ELEMENT_SIZE] = {};
-    dbg_stage(60);
+    STAGE(60);
     if (bpf_probe_read_kernel(tmp, size, ptr) != 0)
         return 0;
-    dbg_stage(61);
+    STAGE(61);
 
     u32 off = event->buf_off;
     if (off > ARGS_SAFE_MAX)

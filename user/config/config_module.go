@@ -692,6 +692,8 @@ type ModuleConfig struct {
     NoUserRead bool
     // NoExit 不加载/不挂载 exit 侧程序（该程序本内核验证器暂时过不了）
     NoExit bool
+    // MaxStage 诊断用：BPF 侧执行到该 stage 号就提前返回（0=不限制）
+    MaxStage int
 
     UidWhitelist   []uint32
     UidBlacklist   []uint32
@@ -945,6 +947,8 @@ func (this *ModuleConfig) GetCommonFilter() CommonFilter {
     if this.NoUserRead {
         filter.no_user_read = 1
     }
+    // 诊断闸：>0 时 BPF 侧执行到该 stage 号就提前返回（0=不限制）
+    filter.max_stage = uint32(this.MaxStage)
     return filter
 }
 

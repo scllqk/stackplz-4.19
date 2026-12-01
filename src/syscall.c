@@ -41,7 +41,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         return 0;
     }
     mystic_stat_inc(MYSTIC_STAT_ENTER_POINT_HIT);
-    dbg_stage(1);
+    STAGE(1);
 
     u32 filter_key = 0;
     common_filter_t *filter = bpf_map_lookup_elem(&common_filter, &filter_key);
@@ -77,13 +77,13 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     saved_regs.args[4] = READ_KERN(sys_regs->regs[4]);
     saved_regs.args[5] = READ_KERN(sys_regs->regs[5]);
     saved_regs.nr = sysno;
-    dbg_stage(2);
+    STAGE(2);
     save_args(&saved_regs, SYSCALL_ENTER);
-    dbg_stage(3);
+    STAGE(3);
 
     // event->context 已经有进程的信息了
     save_to_submit_buf(p->event, (void *)&sysno, sizeof(u32), 0);
-    dbg_stage(4);
+    STAGE(4);
 
     // 先获取 lr sp pc 并发送 这样可以尽早计算调用来源情况
     u64 lr = 0;
@@ -94,7 +94,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         bpf_probe_read_kernel(&lr, sizeof(lr), &sys_regs->regs[30]);
         save_to_submit_buf(p->event, (void *)&lr, sizeof(u64), 1);
     }
-    dbg_stage(5);
+    STAGE(5);
     u64 sp = 0;
     bpf_probe_read_kernel(&sp, sizeof(sp), &sys_regs->sp);
     save_to_submit_buf(p->event, (void *)&sp, sizeof(u64), 2);
@@ -102,7 +102,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     bpf_probe_read_kernel(&pc, sizeof(pc), &sys_regs->pc);
     save_to_submit_buf(p->event, (void *)&pc, sizeof(u64), 3);
 
-    dbg_stage(6);
+    STAGE(6);
     if (filter->trace_mode == TRACE_NO_PARSE) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
         return 0;
@@ -120,9 +120,9 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     op_ctx->save_index = 4;
     op_ctx->op_key_index = 0;
 
-    dbg_stage(7);
+    STAGE(7);
     read_args(p, point_args, op_ctx, sys_regs);
-    dbg_stage(8);
+    STAGE(8);
 
     if (op_ctx->skip_flag) {
         op_ctx->skip_flag = 0;
@@ -139,7 +139,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
         return 0;
     }
-    dbg_stage(9);
+    STAGE(9);
     mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(p, SYSCALL_ENTER);
     return 0;

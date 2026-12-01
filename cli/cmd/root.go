@@ -433,6 +433,7 @@ func runFunc(command *cobra.Command, args []string) {
     mconfig.SyscallMode = gconfig.SyscallMode
     mconfig.ProbeOnly = gconfig.ProbeOnly
     mconfig.NoUserRead = gconfig.NoUserRead
+    mconfig.MaxStage = gconfig.MaxStage
     mconfig.NoExit = gconfig.NoExit
     // 逐级隔离：1=只过滤 2=解析但不提交 3(或 --probe-only)=只计数
     switch gconfig.ProbeLevel {
@@ -724,6 +725,7 @@ func init() {
     rootCmd.PersistentFlags().BoolVar(&gconfig.Proc, "proc", false, "track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels")
     rootCmd.PersistentFlags().BoolVar(&gconfig.NoExit, "no-exit", false, "do not load/attach syscall exit programs (return values unavailable)")
     rootCmd.PersistentFlags().BoolVar(&gconfig.NoUserRead, "no-user-read", false, "do not read user memory (strings/buffers left empty); required on kernels where bpf_probe_read on user addresses wedges the system")
+    rootCmd.PersistentFlags().IntVar(&gconfig.MaxStage, "max-stage", 0, "diagnostic gate: BPF returns early past this stage number (0 = unlimited); used to bisect the path that wedges the kernel")
     rootCmd.PersistentFlags().IntVar(&gconfig.ProbeLevel, "probe-level", 0, "bisect level: 1=filter only, 2=parse args but no submit")
     rootCmd.PersistentFlags().BoolVar(&gconfig.ProbeOnly, "probe-only", false, "attach BPF but only count calls (no parsing, no events); for isolating kernel stability")
     rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "kprobe", "how to hook syscalls: kprobe (per-syscall) or raw (raw_tracepoint, for kernels where kprobe ctx is broken)")
