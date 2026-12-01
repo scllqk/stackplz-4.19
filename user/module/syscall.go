@@ -481,6 +481,7 @@ func (this *MSyscall) watchStats() {
         LastPid   uint64
         LastTid   uint64
         LastNr    uint64
+        LastNr8   uint64
         LastComm  uint64
     }
     tick := time.NewTicker(2 * time.Second)
@@ -509,8 +510,8 @@ func (this *MSyscall) watchStats() {
                 if len(parts) > 0 {
                     this.logger.Printf("stats: %s", strings.Join(parts, " "))
                 }
-                this.logger.Printf("stats-ctx: uid=%d pid=%d tid=%d comm=%q",
-                    s.LastUid, s.LastPid, s.LastTid, commOf(s.LastComm))
+                this.logger.Printf("stats-ctx: uid=%d pid=%d tid=%d comm=%q syscallno=%d x8=%d",
+                    s.LastUid, s.LastPid, s.LastTid, commOf(s.LastComm), s.LastNr, s.LastNr8)
             }
         }
     }

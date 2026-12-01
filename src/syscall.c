@@ -79,6 +79,14 @@ int kprobe_sys_enter(struct pt_regs *regs) {
 
     u64 syscallno = READ_KERN(regs->syscallno);
     u32 sysno = (u32)syscallno;
+    {
+        u32 dbg_key = 0;
+        struct mystic_stats *dbg = bpf_map_lookup_elem(&stats_map, &dbg_key);
+        if (dbg) {
+            dbg->last_nr = syscallno;
+            dbg->last_nr8 = READ_KERN(regs->regs[8]);
+        }
+    }
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束
     point_args_t* point_args = bpf_map_lookup_elem(&sysenter_point_args, &sysno);
     if (unlikely(point_args == NULL)) {

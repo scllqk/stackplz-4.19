@@ -40,7 +40,8 @@ struct mystic_stats {
     u64 last_uid;
     u64 last_pid;
     u64 last_tid;
-    u64 last_nr;
+    u64 last_nr;    /* regs->syscallno */
+    u64 last_nr8;   /* regs->regs[8] (arm64 里 x8 也是调用号) */
     u64 last_comm;
 };
 
