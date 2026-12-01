@@ -15,6 +15,7 @@ import (
     "os"
     "os/signal"
     "path"
+    "path/filepath"
     "stackplz/assets"
     "stackplz/user/config"
     "stackplz/user/event"

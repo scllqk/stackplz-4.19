@@ -78,6 +78,7 @@ func (this *MSyscall) start() error {
     }
     this.coll = coll
     this.logger.Printf("phase: programs loaded")
+    util.Kmsgf("phase: programs loaded")
 
     // 把运行期布局写进这个 BPF 对象的 layout_map
     if err = util.ApplyToCollection(coll); err != nil {
@@ -92,6 +93,7 @@ func (this *MSyscall) start() error {
     }
 
     this.logger.Printf("phase: filters applied")
+    util.Kmsgf("phase: filters applied")
 
     // 按调用号挂 kprobe/kretprobe，只在我们关心的系统调用上触发
     if err = this.attachSyscalls(); err != nil {
@@ -158,6 +160,7 @@ func (this *MSyscall) attachSyscalls() error {
     }
     this.logger.Printf("%s\tsyscall kprobe attached: %d", this.Name(), attached)
     this.logger.Printf("phase: kprobes attached")
+    util.Kmsgf("phase: kprobes attached")
     return nil
 }
 
