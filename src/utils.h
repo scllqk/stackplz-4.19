@@ -31,7 +31,7 @@ typedef struct point_arg_t {
  * 4.19 verifier: 4096 insn per function. Fat op cases were __noinline
  * subprograms (own budget each); logic identical to inlined version.
  * Return 0 = continue, -1 = abort read_args. */
-static __always_inline int op_read_reg(op_config_t *op, op_ctx_t *op_ctx, struct pt_regs *regs)
+static __noinline int op_read_reg(op_config_t *op, op_ctx_t *op_ctx, struct pt_regs *regs)
 {
     if (op->pre_code == OP_SET_REG_INDEX) {
         op_ctx->reg_index = op->value;
@@ -60,7 +60,7 @@ static __always_inline int user_read_blocked(void)
     return (cf != NULL && cf->no_user_read == 1) ? 1 : 0;
 }
 
-static __always_inline int op_read_pointer(op_config_t *op, op_ctx_t *op_ctx)
+static __noinline int op_read_pointer(op_config_t *op, op_ctx_t *op_ctx)
 {
     if (user_read_blocked()) {
         op_ctx->pointer_value = 0;
@@ -76,7 +76,7 @@ static __always_inline int op_read_pointer(op_config_t *op, op_ctx_t *op_ctx)
     return 0;
 }
 
-static __always_inline int op_save_struct(program_data_t *p, op_config_t *op, op_ctx_t *op_ctx)
+static __noinline int op_save_struct(program_data_t *p, op_config_t *op, op_ctx_t *op_ctx)
 {
     if (user_read_blocked()) {
         save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
@@ -100,7 +100,7 @@ static __always_inline int op_save_struct(program_data_t *p, op_config_t *op, op
     return 0;
 }
 
-static __always_inline int op_filter_value(op_config_t *op, op_ctx_t *op_ctx)
+static __noinline int op_filter_value(op_config_t *op, op_ctx_t *op_ctx)
 {
     // 配合 OP_READ_REG 比较寄存器的值是否匹配
     arg_filter_t* filter = bpf_map_lookup_elem(&arg_filter, &op->value);
@@ -121,7 +121,7 @@ static __always_inline int op_filter_value(op_config_t *op, op_ctx_t *op_ctx)
     return 0;
 }
 
-static __always_inline int op_filter_string(op_config_t *op, op_ctx_t *op_ctx)
+static __noinline int op_filter_string(op_config_t *op, op_ctx_t *op_ctx)
 {
     arg_filter_t* filter = bpf_map_lookup_elem(&arg_filter, &op->value);
     if (unlikely(filter == NULL)) return -1;
@@ -137,7 +137,7 @@ static __always_inline int op_filter_string(op_config_t *op, op_ctx_t *op_ctx)
     return 0;
 }
 
-static __always_inline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
+static __noinline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
 {
     if (user_read_blocked()) {
         save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
@@ -158,7 +158,7 @@ static __always_inline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
     return 0;
 }
 
-static __always_inline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ctx)
+static __noinline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ctx)
 {
     if (user_read_blocked()) {
         save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
@@ -183,7 +183,7 @@ static __always_inline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ct
     return 0;
 }
 
-static __always_inline int op_read_std_string(op_ctx_t *op_ctx)
+static __noinline int op_read_std_string(op_ctx_t *op_ctx)
 {
     if (user_read_blocked()) {
         return 0;
@@ -206,7 +206,7 @@ static __always_inline int op_read_std_string(op_ctx_t *op_ctx)
 // 不过增加循环次数的时候 验证器耗时也会增加
 // 使用 __noinline 一定程度上可以提升循环次数
 // 不过增加循环次数的时候 验证器耗时也会增加
-static __always_inline int dispatch_op(program_data_t *p, op_config_t *op, op_ctx_t *op_ctx, struct pt_regs *regs)
+static __noinline int dispatch_op(program_data_t *p, op_config_t *op, op_ctx_t *op_ctx, struct pt_regs *regs)
 {
     if (op_ctx->op_code == OP_SKIP) return 1;
     switch (op_ctx->op_code) {
@@ -346,7 +346,7 @@ static __always_inline int dispatch_op(program_data_t *p, op_config_t *op, op_ct
     return 0;
 }
 
-static __always_inline u32 read_args(program_data_t* p, point_args_t* point_args, op_ctx_t* op_ctx, struct pt_regs* regs) {
+static __noinline u32 read_args(program_data_t* p, point_args_t* point_args, op_ctx_t* op_ctx, struct pt_regs* regs) {
     dbg_stage(30);
     int zero = 0;
     // op_config_t* op = NULL;

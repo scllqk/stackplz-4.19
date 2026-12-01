@@ -52,7 +52,7 @@ static __always_inline buf_t *get_buf(int idx)
  *     最后再写回 event->buf_off。
  */
 
-static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），必须走内核读
     if (size == 0 || size > MAX_ELEMENT_SIZE)
@@ -83,7 +83,7 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
     return 1;
 }
 
-static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... bytes ... ]
 
@@ -125,7 +125,7 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
 #define MAX_STR_ARR_ELEM      128
 #define __user
 
-static __always_inline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
+static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
 {
     // Data saved to submit buf: [index][string count][str1 size][str1]...
 
@@ -177,7 +177,7 @@ out:
     return 1;
 }
 
-static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
+static __noinline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... string ... ]
 
