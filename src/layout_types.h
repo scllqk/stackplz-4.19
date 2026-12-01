@@ -50,5 +50,11 @@ struct mystic_stats {
 #define MYSTIC_STAT_EXIT_RUN         8
 #define MYSTIC_STAT_EXIT_SUBMITTED   9
 #define MYSTIC_STAT_SELFTEST_RUN    10
+/* should_trace 各分支：定位"为什么全被过滤" */
+#define MYSTIC_STAT_REJ_SELF        11  /* 命中 stackplz_pid */
+#define MYSTIC_STAT_PASS_TID        12
+#define MYSTIC_STAT_PASS_PID        13
+#define MYSTIC_STAT_PASS_UID        14
+#define MYSTIC_STAT_REJ_FINAL       15  /* 所有分支都没命中 */
 
 #endif /* __MYSTIC_LAYOUT_TYPES_H__ */

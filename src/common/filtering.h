@@ -4,6 +4,7 @@
 #include "vmlinux_419.h"
 #include "maps.h"
 #include "types.h"
+#include "common/layout.h"
 
 static __always_inline u64 should_trace(program_data_t *p)
 {
@@ -20,6 +21,7 @@ static __always_inline u64 should_trace(program_data_t *p)
     // 话说这里用 context.pid 应该更合理吧
     // 不过 tracee 是这样写的 暂且保持一致
     if (config->stackplz_pid == context->pid) {
+        mystic_stat_inc(MYSTIC_STAT_REJ_SELF);
         return 0;
     }
 
@@ -51,6 +53,7 @@ static __always_inline u64 should_trace(program_data_t *p)
     u32 tid_whitelist_key = TID_WHITELIST_START + context->tid;
     u32* tid_whitelist_value = bpf_map_lookup_elem(&common_list, &tid_whitelist_key);
     if (tid_whitelist_value != NULL) {
+        mystic_stat_inc(MYSTIC_STAT_PASS_TID);
         return 1;
     }
     // context->pid [in] pid_blacklist return false, or skip
@@ -63,6 +66,7 @@ static __always_inline u64 should_trace(program_data_t *p)
     u32 pid_whitelist_key = PID_WHITELIST_START + context->pid;
     u32* pid_whitelist_value = bpf_map_lookup_elem(&common_list, &pid_whitelist_key);
     if (pid_whitelist_value != NULL) {
+        mystic_stat_inc(MYSTIC_STAT_PASS_PID);
         return 1;
     }
     // context->pid [in] pid_forklist return true, or skip
@@ -80,6 +84,7 @@ static __always_inline u64 should_trace(program_data_t *p)
     u32 uid_whitelist_key = UID_WHITELIST_START + context->uid;
     u32* uid_whitelist_value = bpf_map_lookup_elem(&common_list, &uid_whitelist_key);
     if (uid_whitelist_value != NULL) {
+        mystic_stat_inc(MYSTIC_STAT_PASS_UID);
         return 1;
     }
 
@@ -104,6 +109,7 @@ static __always_inline u64 should_trace(program_data_t *p)
         return 1;
     }
 
+    mystic_stat_inc(MYSTIC_STAT_REJ_FINAL);
     return 0;
 }
 
