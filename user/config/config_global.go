@@ -45,6 +45,7 @@ type GlobalConfig struct {
     // SyscallMode 系统调用挂载方式：kprobe（按调用号精确挂）或 raw（raw_tracepoint）。
     // 实测 Mystic 4.19.325 + KernelPatch 上 kprobe 程序拿不到 ctx 寄存器，raw 正常。
     SyscallMode string
+    ProbeOnly   bool
     Buffer      uint32
     MaxOp       uint32
     BrkPid      int

@@ -431,6 +431,7 @@ func runFunc(command *cobra.Command, args []string) {
         os.Exit(0)
     }
     mconfig.SyscallMode = gconfig.SyscallMode
+    mconfig.ProbeOnly = gconfig.ProbeOnly
 
     var runMods uint8
     var runModules = make(map[string]module.IModule)
@@ -707,6 +708,7 @@ func init() {
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Debug, "debug", "d", false, "enable debug logging")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Quiet, "quiet", "q", false, "wont logging to terminal when used")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Proc, "proc", false, "track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels")
+    rootCmd.PersistentFlags().BoolVar(&gconfig.ProbeOnly, "probe-only", false, "attach BPF but only count calls (no parsing, no events); for isolating kernel stability")
     rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "kprobe", "how to hook syscalls: kprobe (per-syscall) or raw (raw_tracepoint, for kernels where kprobe ctx is broken)")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Color, "color", false, "enable color for log file")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.FmtJson, "json", "j", false, "log event as json format")

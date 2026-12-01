@@ -41,6 +41,8 @@
 
 #define TRACE_COMMON 0
 #define TRACE_ALL 1
+/* 只计数、不做任何解析/提交：用于判断"挂 BPF 到 syscall 路径"本身是否会让内核挂死 */
+#define TRACE_NONE 9
 
 enum buf_idx_e
 {

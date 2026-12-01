@@ -502,6 +502,9 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
     }
     this.Enable = true
     this.TraceMode = TRACE_COMMON
+    if this.ProbeOnly {
+        this.TraceMode = TRACE_NONE
+    }
     items := strings.Split(gconfig.SysCall, ",")
     var syscall_items []string
     for _, v := range items {
@@ -686,6 +689,8 @@ type ModuleConfig struct {
 
     // SyscallMode 系统调用挂载方式：kprobe | raw（见 cli 的 --syscall-mode）
     SyscallMode string
+    // ProbeOnly 只挂程序计数、不做解析/提交，用于隔离"挂 BPF 到 syscall 路径"本身的风险
+    ProbeOnly bool
 
     UidWhitelist   []uint32
     UidBlacklist   []uint32

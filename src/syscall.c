@@ -176,6 +176,11 @@ SEC("kprobe/__arm64_sys_openat")
 int kprobe_sys_enter(struct pt_regs *regs)
 {
     mystic_stat_inc(MYSTIC_STAT_ENTER_RUN);
+    {
+        u32 fk = 0;
+        common_filter_t *cf = bpf_map_lookup_elem(&common_filter, &fk);
+        if (cf && cf->trace_mode == TRACE_NONE) return 0;
+    }
     program_data_t p = {};
     if (!init_program_data(&p, regs)) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
@@ -212,6 +217,11 @@ SEC("raw_tracepoint/sys_enter")
 int raw_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 {
     mystic_stat_inc(MYSTIC_STAT_ENTER_RUN);
+    {
+        u32 fk = 0;
+        common_filter_t *cf = bpf_map_lookup_elem(&common_filter, &fk);
+        if (cf && cf->trace_mode == TRACE_NONE) return 0;
+    }
     program_data_t p = {};
     if (!init_program_data(&p, ctx)) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
