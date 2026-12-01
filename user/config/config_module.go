@@ -502,9 +502,6 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
     }
     this.Enable = true
     this.TraceMode = TRACE_COMMON
-    if this.ProbeOnly {
-        this.TraceMode = TRACE_NONE
-    }
     items := strings.Split(gconfig.SysCall, ",")
     var syscall_items []string
     for _, v := range items {

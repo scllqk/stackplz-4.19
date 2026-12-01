@@ -432,6 +432,10 @@ func runFunc(command *cobra.Command, args []string) {
     }
     mconfig.SyscallMode = gconfig.SyscallMode
     mconfig.ProbeOnly = gconfig.ProbeOnly
+    if gconfig.ProbeOnly {
+        // 只计数模式：BPF 侧看到 TRACE_NONE 会立刻返回，不解析参数也不发事件
+        mconfig.SysCallConf.TraceMode = config.TRACE_NONE
+    }
 
     var runMods uint8
     var runModules = make(map[string]module.IModule)
