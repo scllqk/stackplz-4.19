@@ -34,6 +34,9 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
 
     event->args[off] = index;
 
+    // store 之后验证器会重新从 map value 取 off（可能与 args 别名），必须重新断言
+    if (off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
+        return 0;
     if (bpf_probe_read_kernel(&(event->args[off + 1]), size, ptr) != 0)
         return 0;
 
@@ -56,10 +59,14 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
     if (len > MAX_BYTES_ARR_SIZE - 1)
         len = MAX_BYTES_ARR_SIZE - 1;
 
+    if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
+        return 0;
     if (bpf_probe_read_kernel(&(event->args[off + 1]), sizeof(int), &len) != 0)
         return 0;
 
     if (len > 0) {
+        if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
+            return 0;
         // ptr 是目标进程的用户缓冲区，必须走 helper 112
         if (bpf_probe_read_user(&(event->args[off + 1 + sizeof(int)]), len, ptr) != 0)
             return 0;
@@ -134,6 +141,8 @@ static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 in
 
     event->args[off] = index;
 
+    if (off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
+        return 0;
     /* 用户地址必须用 helper 113（probe_read_user_str）。老的 helper 45 在这棵
      * 4.19.325 内核上按 `unsafe_ptr < TASK_SIZE` 猜地址空间，猜错会走
      * set_fs(KERNEL_DS) 的内核读路径，实测直接让整机静默挂死。 */
