@@ -476,7 +476,12 @@ func (this *MSyscall) watchStats() {
         return
     }
     type stats struct {
-        C [16]uint64
+        C         [16]uint64
+        LastUid   uint64
+        LastPid   uint64
+        LastTid   uint64
+        LastNr    uint64
+        LastComm  uint64
     }
     tick := time.NewTicker(2 * time.Second)
     defer tick.Stop()
@@ -504,7 +509,23 @@ func (this *MSyscall) watchStats() {
                 if len(parts) > 0 {
                     this.logger.Printf("stats: %s", strings.Join(parts, " "))
                 }
+                this.logger.Printf("stats-ctx: uid=%d pid=%d tid=%d comm=%q",
+                    s.LastUid, s.LastPid, s.LastTid, commOf(s.LastComm))
             }
         }
     }
+}
+
+// commOf 把 last_comm 里前 8 字节还原成字符串。
+func commOf(v uint64) string {
+    b := make([]byte, 8)
+    for i := 0; i < 8; i++ {
+        b[i] = byte(v >> (8 * i))
+    }
+    for i, c := range b {
+        if c == 0 {
+            return string(b[:i])
+        }
+    }
+    return string(b)
 }

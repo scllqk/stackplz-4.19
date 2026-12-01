@@ -12,6 +12,15 @@ static __always_inline u64 should_trace(program_data_t *p)
     config_entry_t *config = p->config;
     event_context_t *context = &p->event->context;
 
+    u32 dbg_key = 0;
+    struct mystic_stats *dbg = bpf_map_lookup_elem(&stats_map, &dbg_key);
+    if (dbg) {
+        dbg->last_uid = context->uid;
+        dbg->last_pid = context->pid;
+        dbg->last_tid = context->tid;
+        __builtin_memcpy(&dbg->last_comm, context->comm, 8);
+    }
+
     u32 host_uid = bpf_get_current_uid_gid() & 0xffffffff;
     u64 current_pid_tgid = bpf_get_current_pid_tgid();
     u32 host_pid = current_pid_tgid >> 32;

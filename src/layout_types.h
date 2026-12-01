@@ -36,6 +36,12 @@ struct mystic_offsets {
 
 struct mystic_stats {
     u64 c[MYSTIC_STAT_SLOTS];
+    /* 程序里实际看到的上下文，用于对齐用户态写入的过滤键 */
+    u64 last_uid;
+    u64 last_pid;
+    u64 last_tid;
+    u64 last_nr;
+    u64 last_comm;
 };
 
 /* stat slots */
