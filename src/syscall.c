@@ -92,7 +92,26 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     dbg_stage(3);
 
     // event->context 已经有进程的信息了
-    save_to_submit_buf(p->event, (void *)&sysno, sizeof(u32), 0);
+    // 临时：把 save_to_submit_buf 就地展开并逐行打点，定位内核挂死的确切语句
+    {
+        dbg_stage(50);
+        if (!(p->event->buf_off > ARGS_BUF_SIZE - 1)) {
+            dbg_stage(51);
+            p->event->args[p->event->buf_off] = 0;
+            dbg_stage(52);
+            if (!(p->event->buf_off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))) {
+                dbg_stage(53);
+                if (bpf_probe_read(&(p->event->args[p->event->buf_off + 1]), sizeof(u32), (void *)&sysno) == 0) {
+                    dbg_stage(54);
+                    p->event->buf_off += sizeof(u32) + 1;
+                    p->event->context.argnum++;
+                } else {
+                    dbg_stage(55);
+                }
+            }
+        }
+        dbg_stage(56);
+    }
     dbg_stage(4);
 
     // 先获取 lr sp pc 并发送 这样可以尽早计算调用来源情况
