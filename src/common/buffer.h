@@ -31,8 +31,10 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     if (event->buf_off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
         return 0;
 
-    // Read into buffer（用户地址走 helper 112）
-    if (bpf_probe_read_user(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
+    // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），
+    // 必须走内核读；用 helper 112 读内核地址会把 probe_user_read 的
+    // set_fs(USER_DS)+access_ok 路径踩坏，实测整机静默挂死。
+    if (bpf_probe_read(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
         // We update buf_off only if all writes were successful
         event->buf_off += size + 1;
         event->context.argnum++;
@@ -139,7 +141,7 @@ static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user
 
     // Read into buffer
     int sz =
-        bpf_probe_read_user_str(&(event->args[event->buf_off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
+        bpf_probe_read_str(&(event->args[event->buf_off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
     if (sz > 0) {
         if (event->buf_off > ARGS_BUF_SIZE - sizeof(int))
             // Satisfy validator
@@ -234,7 +236,7 @@ static __noinline u32 strcmp_by_map(op_ctx_t* op_ctx, arg_filter_t *filter) {
     if (read_str_len > MAX_STRCMP_LEN) {
         read_str_len = MAX_STRCMP_LEN;
     }
-    bpf_probe_read(str_value->str_val, read_str_len, (void*) op_ctx->read_addr);
+    bpf_probe_read_user(str_value->str_val, read_str_len, (void*) op_ctx->read_addr);
     // map的key最好是一个不变的内容 否则会引起一些奇怪的冲突
     // 将预设规则的字符串更新到读取结果更新到 read_str_len 其实就是预设规则字符串长度
     bpf_map_update_elem(&str_buf, filter->str_val, &read_str_len, BPF_ANY);
