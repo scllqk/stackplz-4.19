@@ -78,8 +78,13 @@ static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size
 
     if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
         return 0;
-    if (bpf_probe_read_kernel(&(event->args[off + 1]), sizeof(int), &len) != 0)
-        return 0;
+    /* 不能把 &len 交给 helper：验证器会把该栈槽标成"可能被写"，
+     * 之后再读 len 就成了未知标量，下一行 probe_read_user 的 size 参数
+     * 会报 "R2 unbounded memory access"。这里按字节直接写进 map。 */
+    event->args[off + 1] = len & 0xff;
+    event->args[off + 2] = (len >> 8) & 0xff;
+    event->args[off + 3] = (len >> 16) & 0xff;
+    event->args[off + 4] = (len >> 24) & 0xff;
 
     if (len > 0) {
         if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
