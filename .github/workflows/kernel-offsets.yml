@@ -90,6 +90,7 @@ jobs:
       - name: Dump offsets
         run: |
           set -euo pipefail
+          aarch64-linux-gnu-readelf -S kout/kernel/mystic_offsets_probe.o | grep -i mystic || true
           python3 tools/kernel_offsets/dump_offsets.py \
             kout/kernel/mystic_offsets_probe.o > offsets.json
           cat offsets.json
