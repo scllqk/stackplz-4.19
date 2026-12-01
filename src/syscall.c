@@ -85,7 +85,10 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
 
     int ctx_index = 0;
     op_ctx_t *op_ctx = bpf_map_lookup_elem(&op_ctx_map, &ctx_index);
-    if (unlikely(op_ctx == NULL)) return 0;
+    if (unlikely(op_ctx == NULL)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_NO_OPCTX);
+        return 0;
+    }
     __builtin_memset((void *)op_ctx, 0, sizeof(op_ctx_t));
 
     op_ctx->reg_0 = saved_regs.args[0];
@@ -98,9 +101,13 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         op_ctx->skip_flag = 0;
         saved_regs.flag = 1;
         save_args(&saved_regs, SYSCALL_ENTER);
+        mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
         return 0;
     }
 
+    if (p->event->context.argnum == 0) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_ARGFAIL);
+    }
     mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(p, SYSCALL_ENTER);
     return 0;

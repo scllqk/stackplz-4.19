@@ -517,6 +517,7 @@ var statNames = []string{
     "enter_no_conf", "enter_not_listed", "enter_blacklist", "enter_submitted",
     "exit_run", "exit_submitted", "selftest_run",
     "rej_self", "pass_tid", "pass_pid", "pass_uid", "rej_final",
+    "no_opctx", "skip_flag", "save_fail", "argfail",
 }
 
 // watchStats 周期性把 stats_map 的增量写进日志。
