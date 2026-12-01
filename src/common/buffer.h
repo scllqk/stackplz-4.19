@@ -20,6 +20,12 @@ static __always_inline buf_t *get_buf(int idx)
 // The biggest element that can be saved with this function should be defined here
 #define MAX_ELEMENT_SIZE sizeof(struct sockaddr_un)
 
+/* 全内联后 clang 会复用/合并各 save_* 的判界，导致某个 save_* 用另一档更宽
+ * 的上界（例如 save_to_submit_buf 的 31889）算出的 off 去做 4096 字节字符串
+ * 读，验证器实测报 "off=31959 size=4096 value_size=32072 越界"。
+ * 因此所有写入口统一用最严的一档上界：预留 MAX_STRING_SIZE + 64 字节。 */
+#define ARGS_SAFE_MAX (ARGS_BUF_SIZE - MAX_STRING_SIZE - 64)
+
 /* 本内核上验证器的两个硬约束：
  *  1. 早前一度认为本内核不支持 bpf-to-bpf 子程序调用，故把所有函数强制内联；
  *     实测推翻：kernel/bpf/verifier.c:11396 有 jit_subprogs()，它会把
@@ -44,7 +50,7 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
         return 0;
 
     u32 off = event->buf_off;
-    if (off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
+    if (off > ARGS_SAFE_MAX)
         return 0;
     launder_bounds(off);
 
@@ -66,7 +72,7 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
     // Data saved to submit buf: [index][size][ ... bytes ... ]
 
     u32 off = event->buf_off;
-    if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
+    if (off > ARGS_SAFE_MAX)
         return 0;
     launder_bounds(off);
 
@@ -76,7 +82,7 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
     if (len > MAX_BYTES_ARR_SIZE - 1)
         len = MAX_BYTES_ARR_SIZE - 1;
 
-    if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
+    if (off > ARGS_SAFE_MAX)
         return 0;
     /* 不能把 &len 交给 helper：验证器会把该栈槽标成"可能被写"，
      * 之后再读 len 就成了未知标量，下一行 probe_read_user 的 size 参数
@@ -87,7 +93,7 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
     event->args[off + 4] = (len >> 24) & 0xff;
 
     if (len > 0) {
-        if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
+        if (off > ARGS_SAFE_MAX)
             return 0;
         // ptr 是目标进程的用户缓冲区，必须走 helper 112
         if (bpf_probe_read_user(&(event->args[off + 1 + sizeof(int)]), len, ptr) != 0)
@@ -110,7 +116,7 @@ static __always_inline int save_str_arr_to_buf(event_data_t *event, const char _
     u8 elem_num = 0;
     u32 off = event->buf_off;
 
-    if (off > ARGS_BUF_SIZE - 2)
+    if (off > ARGS_SAFE_MAX)
         return 0;
 
     event->args[off] = index;
@@ -123,7 +129,7 @@ static __always_inline int save_str_arr_to_buf(event_data_t *event, const char _
         if (bpf_probe_read_user(&argp, sizeof(argp), &ptr[i]) != 0 || !argp)
             goto out;
 
-        if (off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
+        if (off > ARGS_SAFE_MAX)
             goto out;
         launder_bounds(off);
 
@@ -138,7 +144,7 @@ static __always_inline int save_str_arr_to_buf(event_data_t *event, const char _
     {
         // handle truncated argument list
         char ellipsis[] = "...";
-        if (off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
+        if (off > ARGS_SAFE_MAX)
             goto out;
         launder_bounds(off);
         int sz = bpf_probe_read_kernel_str(&(event->args[off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
@@ -160,13 +166,13 @@ static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 in
     // Data saved to submit buf: [index][size][ ... string ... ]
 
     u32 off = event->buf_off;
-    if (off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
+    if (off > ARGS_SAFE_MAX)
         return 0;
     launder_bounds(off);
 
     event->args[off] = index;
 
-    if (off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
+    if (off > ARGS_SAFE_MAX)
         return 0;
     /* 用户地址必须用 helper 113（probe_read_user_str）。老的 helper 45 在这棵
      * 4.19.325 内核上按 `unsafe_ptr < TASK_SIZE` 猜地址空间，猜错会走
