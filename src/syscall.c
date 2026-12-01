@@ -93,6 +93,9 @@ int kprobe_sys_enter(struct pt_regs *regs) {
         if (dbg) {
             dbg->last_nr = syscallno;
             dbg->last_nr8 = READ_KERN(sys_regs->regs[8]);
+            dbg->last_p0 = READ_KERN(regs->regs[0]);
+            dbg->last_p1 = READ_KERN(regs->regs[1]);
+            dbg->last_ksy = READ_KERN(regs->syscallno);
         }
     }
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束

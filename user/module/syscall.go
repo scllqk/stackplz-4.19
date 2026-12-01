@@ -501,6 +501,9 @@ func (this *MSyscall) watchStats() {
         LastTid   uint64
         LastNr    uint64
         LastNr8   uint64
+        LastP0    uint64
+        LastP1    uint64
+        LastKsy   uint64
         LastComm  uint64
     }
     tick := time.NewTicker(time.Second)
@@ -533,8 +536,8 @@ func (this *MSyscall) watchStats() {
                     // 另一侧实时读走，死亡瞬间的计数就是现场。
                     util.Kmsgf("stats %s", line)
                 }
-                this.logger.Printf("stats-ctx: uid=%d pid=%d tid=%d comm=%q syscallno=%d x8=%d",
-                    s.LastUid, s.LastPid, s.LastTid, commOf(s.LastComm), s.LastNr, s.LastNr8)
+                this.logger.Printf("stats-ctx: uid=%d pid=%d tid=%d comm=%q sysnocall=%d x8=%d p0=%#x p1=%#x ksy=%d",
+                    s.LastUid, s.LastPid, s.LastTid, commOf(s.LastComm), s.LastNr, s.LastNr8, s.LastP0, s.LastP1, s.LastKsy)
             }
         }
     }
