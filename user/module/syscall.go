@@ -70,6 +70,14 @@ func (this *MSyscall) start() error {
     if err != nil {
         return fmt.Errorf("%s\tload spec failed: %v", this.Name(), err)
     }
+    // 只加载本次真正要用的那一组程序：另一组的验证失败不该拖累本次运行
+    if this.mconf.SyscallMode == "raw" {
+        delete(spec.Programs, "kprobe_sys_enter")
+        delete(spec.Programs, "kretprobe_sys_exit")
+    } else {
+        delete(spec.Programs, "raw_sys_enter")
+        delete(spec.Programs, "raw_sys_exit")
+    }
     if this.mconf.NoExit {
         // 退出侧程序从对象里摘掉：加载阶段就不会去验证它
         delete(spec.Programs, "kretprobe_sys_exit")
