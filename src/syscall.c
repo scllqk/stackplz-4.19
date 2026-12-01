@@ -122,6 +122,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     op_ctx->op_key_index = 0;
 
     STAGE(7);
+    STAGE(90);   // 切分点：N=7 在此返回（不调 read_args），N=8 才进子程序
     read_args(p, point_args, op_ctx, sys_regs);
     STAGE(8);
 
