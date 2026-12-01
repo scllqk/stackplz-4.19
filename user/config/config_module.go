@@ -690,6 +690,8 @@ type ModuleConfig struct {
     ProbeOnly bool
     // NoUserRead 禁止读用户内存（字符串/缓冲区留空）
     NoUserRead bool
+    // NoExit 不加载/不挂载 exit 侧程序（该程序本内核验证器暂时过不了）
+    NoExit bool
 
     UidWhitelist   []uint32
     UidBlacklist   []uint32

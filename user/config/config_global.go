@@ -48,6 +48,7 @@ type GlobalConfig struct {
     ProbeOnly   bool
     ProbeLevel  int
     NoUserRead  bool
+    NoExit      bool
     Buffer      uint32
     MaxOp       uint32
     BrkPid      int

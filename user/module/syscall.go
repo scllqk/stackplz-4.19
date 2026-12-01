@@ -70,6 +70,11 @@ func (this *MSyscall) start() error {
     if err != nil {
         return fmt.Errorf("%s\tload spec failed: %v", this.Name(), err)
     }
+    if this.mconf.NoExit {
+        // 退出侧程序从对象里摘掉：加载阶段就不会去验证它
+        delete(spec.Programs, "kretprobe_sys_exit")
+        delete(spec.Programs, "raw_sys_exit")
+    }
     coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
         Programs: ebpf.ProgramOptions{LogLevel: 2, LogSize: 64 << 20},
     })
@@ -118,8 +123,8 @@ func (this *MSyscall) attachRawSyscalls() error {
     if !ok {
         return fmt.Errorf("%s\tprogram raw_sys_enter not found", this.Name())
     }
-    exitProg, ok := this.coll.Programs["raw_sys_exit"]
-    if !ok {
+    exitProg, hasExit := this.coll.Programs["raw_sys_exit"]
+    if !hasExit && !this.mconf.NoExit {
         return fmt.Errorf("%s\tprogram raw_sys_exit not found", this.Name())
     }
     el, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "sys_enter", Program: enterProg})
@@ -127,6 +132,12 @@ func (this *MSyscall) attachRawSyscalls() error {
         return fmt.Errorf("%s\tattach raw sys_enter: %w", this.Name(), err)
     }
     this.links = append(this.links, el)
+    if this.mconf.NoExit {
+        this.logger.Printf("%s\tsyscall raw tracepoint attached: sys_enter only", this.Name())
+        this.logger.Printf("phase: kprobes attached")
+        util.Kmsgf("phase: kprobes attached")
+        return nil
+    }
     xl, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "sys_exit", Program: exitProg})
     if err != nil {
         _ = el.Close()

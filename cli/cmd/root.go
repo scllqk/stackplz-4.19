@@ -433,6 +433,7 @@ func runFunc(command *cobra.Command, args []string) {
     mconfig.SyscallMode = gconfig.SyscallMode
     mconfig.ProbeOnly = gconfig.ProbeOnly
     mconfig.NoUserRead = gconfig.NoUserRead
+    mconfig.NoExit = gconfig.NoExit
     // 逐级隔离：1=只过滤 2=解析但不提交 3(或 --probe-only)=只计数
     switch gconfig.ProbeLevel {
     case 1:
@@ -721,6 +722,7 @@ func init() {
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Debug, "debug", "d", false, "enable debug logging")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Quiet, "quiet", "q", false, "wont logging to terminal when used")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Proc, "proc", false, "track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels")
+    rootCmd.PersistentFlags().BoolVar(&gconfig.NoExit, "no-exit", false, "do not load/attach syscall exit programs (return values unavailable)")
     rootCmd.PersistentFlags().BoolVar(&gconfig.NoUserRead, "no-user-read", false, "do not read user memory (strings/buffers left empty); required on kernels where bpf_probe_read on user addresses wedges the system")
     rootCmd.PersistentFlags().IntVar(&gconfig.ProbeLevel, "probe-level", 0, "bisect level: 1=filter only, 2=parse args but no submit")
     rootCmd.PersistentFlags().BoolVar(&gconfig.ProbeOnly, "probe-only", false, "attach BPF but only count calls (no parsing, no events); for isolating kernel stability")
