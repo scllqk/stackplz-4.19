@@ -43,7 +43,9 @@ static __always_inline int op_read_reg(op_config_t *op, op_ctx_t *op_ctx, struct
     if (op_ctx->reg_index == 0) {
         op_ctx->reg_value = op_ctx->reg_0;
     } else {
+        dbg_stage(50);
         op_ctx->reg_value = READ_KERN(regs->regs[op_ctx->reg_index]);
+        dbg_stage(51);
     }
     return 0;
 }
@@ -345,6 +347,7 @@ static __always_inline int dispatch_op(program_data_t *p, op_config_t *op, op_ct
 }
 
 static __always_inline u32 read_args(program_data_t* p, point_args_t* point_args, op_ctx_t* op_ctx, struct pt_regs* regs) {
+    dbg_stage(30);
     int zero = 0;
     // op_config_t* op = NULL;
     op_config_t* op = bpf_map_lookup_elem(&op_list, &zero);
@@ -369,7 +372,9 @@ static __always_inline u32 read_args(program_data_t* p, point_args_t* point_args
             op_ctx->post_code = op->post_code;
             op_ctx->op_key_index += 1;
         }
+        dbg_stage(31 + (op_ctx->op_code & 7));
         int dr = dispatch_op(p, op, op_ctx, regs);
+        dbg_stage(40);
         if (dr < 0) return 0;
         if (dr > 0) break;
     }

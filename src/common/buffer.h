@@ -5,6 +5,17 @@
 
 #define barrier()		asm volatile("" ::: "memory")
 
+/* 调试打点：用 dbg_marks 计数限制总量，配合 tracing_on + trace_pipe 定位挂死点 */
+static __always_inline void dbg_stage(u32 n)
+{
+    u32 k = 0;
+    u64 *c = bpf_map_lookup_elem(&dbg_marks, &k);
+    if (c == NULL) return;
+    if (*c >= DBG_CAP) return;
+    *c += 1;
+    bpf_printk("STAGE %d", n);
+}
+
 /* 阻止 clang 把 "map_value + 变量偏移" 的指针计算提到判界之前。
  * 被 hoist 的指针寄存器里保留的是判界前的 umax=0xffffffff，
  * 而本内核 check_mem_region_access() 要求 umax < BPF_MAX_VAR_OFF(1<<29)，
@@ -46,8 +57,10 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
 
     // 先读到栈上：dst 是 fp 相对地址，验证器毫无压力
     u8 tmp[MAX_ELEMENT_SIZE] = {};
+    dbg_stage(60);
     if (bpf_probe_read_kernel(tmp, size, ptr) != 0)
         return 0;
+    dbg_stage(61);
 
     u32 off = event->buf_off;
     if (off > ARGS_SAFE_MAX)

@@ -18,16 +18,7 @@
 
 /* 打点：trace_printk 只在总次数小于 CAP 时输出，避免刷屏。
  * 设备硬挂死时，trace_pipe 上最后一条 STAGE 就是死亡点。 */
-#define DBG_CAP 24
-static __always_inline void dbg_stage(u32 n)
-{
-    u32 k = 0;
-    u64 *c = bpf_map_lookup_elem(&dbg_marks, &k);
-    if (c == NULL) return;
-    if (*c >= DBG_CAP) return;
-    *c += 1;
-    bpf_printk("STAGE %d", n);
-}
+#define DBG_CAP 64
 
 static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys_regs)
 {
