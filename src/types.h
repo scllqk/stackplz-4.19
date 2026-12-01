@@ -15,6 +15,7 @@ typedef struct common_filter {
 typedef struct args {
     unsigned long args[6];
     u32 flag;
+    u32 nr;          /* syscall 号，kretprobe 侧用来找回参数方案 */
 } args_t;
 
 typedef struct thread_name {

@@ -77,14 +77,22 @@ int kprobe_sys_enter(struct pt_regs *regs) {
         return 0;
     }
 
-    u64 syscallno = READ_KERN(regs->syscallno);
+    /* kprobe 打在 __arm64_sys_xxx 上时，regs 是"进入该函数那一刻"的寄存器，
+     * 真正的系统调用寄存器帧在 x0 里（第一个参数 const struct pt_regs *）。
+     * raw tracepoint 的 ctx->args[0] 就是这个指针，所以这里是等价的。 */
+    struct pt_regs *sys_regs = (struct pt_regs *)READ_KERN(regs->regs[0]);
+    if (unlikely(sys_regs == NULL)) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
+        return 0;
+    }
+    u64 syscallno = READ_KERN(sys_regs->syscallno);
     u32 sysno = (u32)syscallno;
     {
         u32 dbg_key = 0;
         struct mystic_stats *dbg = bpf_map_lookup_elem(&stats_map, &dbg_key);
         if (dbg) {
             dbg->last_nr = syscallno;
-            dbg->last_nr8 = READ_KERN(regs->regs[8]);
+            dbg->last_nr8 = READ_KERN(sys_regs->regs[8]);
         }
     }
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束
@@ -121,12 +129,13 @@ int kprobe_sys_enter(struct pt_regs *regs) {
 
     // 保存寄存器应该放到所有过滤完成之后
     args_t saved_regs = {};
-    saved_regs.args[0] = READ_KERN(regs->regs[0]);
-    saved_regs.args[1] = READ_KERN(regs->regs[1]);
-    saved_regs.args[2] = READ_KERN(regs->regs[2]);
-    saved_regs.args[3] = READ_KERN(regs->regs[3]);
-    saved_regs.args[4] = READ_KERN(regs->regs[4]);
-    saved_regs.args[5] = READ_KERN(regs->regs[5]);
+    saved_regs.args[0] = READ_KERN(sys_regs->regs[0]);
+    saved_regs.args[1] = READ_KERN(sys_regs->regs[1]);
+    saved_regs.args[2] = READ_KERN(sys_regs->regs[2]);
+    saved_regs.args[3] = READ_KERN(sys_regs->regs[3]);
+    saved_regs.args[4] = READ_KERN(sys_regs->regs[4]);
+    saved_regs.args[5] = READ_KERN(sys_regs->regs[5]);
+    saved_regs.nr = sysno;
     save_args(&saved_regs, SYSCALL_ENTER);
 
     // event->context 已经有进程的信息了
@@ -136,18 +145,18 @@ int kprobe_sys_enter(struct pt_regs *regs) {
     // READ_KERN 好像有问题
     u64 lr = 0;
     if(filter->is_32bit) {
-        bpf_probe_read(&lr, sizeof(lr), &regs->regs[14]);
+        bpf_probe_read(&lr, sizeof(lr), &sys_regs->regs[14]);
         save_to_submit_buf(p.event, (void *) &lr, sizeof(u64), 1);
     }
     else {
-        bpf_probe_read(&lr, sizeof(lr), &regs->regs[30]);
+        bpf_probe_read(&lr, sizeof(lr), &sys_regs->regs[30]);
         save_to_submit_buf(p.event, (void *) &lr, sizeof(u64), 1);
     }
     u64 sp = 0;
-    bpf_probe_read(&sp, sizeof(sp), &regs->sp);
+    bpf_probe_read(&sp, sizeof(sp), &sys_regs->sp);
     save_to_submit_buf(p.event, (void *) &sp, sizeof(u64), 2);
     u64 pc = 0;
-    bpf_probe_read(&pc, sizeof(pc), &regs->pc);
+    bpf_probe_read(&pc, sizeof(pc), &sys_regs->pc);
     save_to_submit_buf(p.event, (void *) &pc, sizeof(u64), 3);
 
     int ctx_index = 0;
@@ -160,7 +169,7 @@ int kprobe_sys_enter(struct pt_regs *regs) {
     op_ctx->save_index = 4;
     op_ctx->op_key_index = 0;
 
-    read_args(&p, point_args, op_ctx, regs);
+    read_args(&p, point_args, op_ctx, sys_regs);
     
     if (op_ctx->skip_flag) {
         op_ctx->skip_flag = 0;
@@ -193,16 +202,8 @@ int kretprobe_sys_exit(struct pt_regs *regs) {
     if (!should_trace(&p))
         return 0;
 
-    u64 syscallno = READ_KERN(regs->syscallno);
-    u32 sysno = (u32)syscallno;
-
-    point_args_t* point_args = bpf_map_lookup_elem(&sysexit_point_args, &sysno);
-    if (unlikely(point_args == NULL)) return 0;
-
-    u32 filter_key = 0;
-    common_filter_t* filter = bpf_map_lookup_elem(&common_filter, &filter_key);
-    if (unlikely(filter == NULL)) return 0;
-
+    /* kretprobe 里没有 syscall 号（x0 已经被返回值占用），
+     * 用 enter 时存进 args_map 的 nr。 */
     args_t saved_regs;
     if (load_args(&saved_regs, SYSCALL_ENTER) != 0) {
         return 0;
@@ -211,6 +212,14 @@ int kretprobe_sys_exit(struct pt_regs *regs) {
     if (saved_regs.flag == 1) {
         return 0;
     }
+    u32 sysno = saved_regs.nr;
+
+    point_args_t* point_args = bpf_map_lookup_elem(&sysexit_point_args, &sysno);
+    if (unlikely(point_args == NULL)) return 0;
+
+    u32 filter_key = 0;
+    common_filter_t* filter = bpf_map_lookup_elem(&common_filter, &filter_key);
+    if (unlikely(filter == NULL)) return 0;
 
     if (filter->trace_mode == TRACE_COMMON) {
         // 非 追踪全部syscall模式
