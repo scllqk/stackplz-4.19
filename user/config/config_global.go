@@ -38,6 +38,10 @@ type GlobalConfig struct {
     RpcPath     string
     Debug       bool
     Quiet       bool
+    // Proc 是否启用全系统进程事件跟踪（fork/mmap/exit）。
+    // 默认关闭：它会为设备上每个进程的每次内存映射发一条事件，启动一个 App
+    // 就是上百条；实测这台 4.19 内核在这种事件洪流下会硬挂死。
+    Proc        bool
     Buffer      uint32
     MaxOp       uint32
     BrkPid      int

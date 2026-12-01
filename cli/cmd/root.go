@@ -425,10 +425,14 @@ func runFunc(command *cobra.Command, args []string) {
     if mconfig.BrkAddr != 0 {
         modNames = append(modNames, module.MODULE_NAME_BRK)
     } else if mconfig.SysCallConf.Enable {
-        modNames = append(modNames, module.MODULE_NAME_PERF)
+        if gconfig.Proc {
+            modNames = append(modNames, module.MODULE_NAME_PERF)
+        }
         modNames = append(modNames, module.MODULE_NAME_SYSCALL)
     } else if len(mconfig.StackUprobeConf.Points) > 0 {
-        modNames = append(modNames, module.MODULE_NAME_PERF)
+        if gconfig.Proc {
+            modNames = append(modNames, module.MODULE_NAME_PERF)
+        }
         modNames = append(modNames, module.MODULE_NAME_STACK)
     } else {
         Logger.Fatal("hook nothing, plz set -w/--point or -s/--syscall or --brk")
@@ -687,6 +691,7 @@ func init() {
     // 日志设定
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Debug, "debug", "d", false, "enable debug logging")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Quiet, "quiet", "q", false, "wont logging to terminal when used")
+    rootCmd.PersistentFlags().BoolVar(&gconfig.Proc, "proc", false, "track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Color, "color", false, "enable color for log file")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.FmtJson, "json", "j", false, "log event as json format")
     rootCmd.PersistentFlags().StringVarP(&gconfig.LogFile, "out", "o", "stackplz_tmp.log", "save the log to file")
