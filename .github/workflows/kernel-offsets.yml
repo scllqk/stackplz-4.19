@@ -31,7 +31,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev python3
+            clang lld gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev python3
+          clang --version | head -1
 
       - name: Clone kernel source
         run: |
@@ -57,7 +58,7 @@ jobs:
           source "$GITHUB_WORKSPACE/oplus_env.sh"
           cd kern
           OUT="$GITHUB_WORKSPACE/kout"
-          MK=(O="$OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-)
+          MK=(O="$OUT" ARCH=arm64 CC=clang LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-)
           if [ -f "$GITHUB_WORKSPACE/tools/kernel_offsets/device.config" ]; then
             # 真机 /proc/config.gz 原样使用：结构体布局只认运行内核的真实配置，
             # 不要用 defconfig + 猜测的脚本改动去近似（KSU/SUSFS 之类开关会
@@ -93,7 +94,8 @@ jobs:
           OUT="$GITHUB_WORKSPACE/kout"
           cp "$GITHUB_WORKSPACE/tools/kernel_offsets/mystic_offsets_probe.c" kernel/
           echo 'obj-y += mystic_offsets_probe.o' >> kernel/Makefile
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O="$OUT" \
+          make ARCH=arm64 CC=clang LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- O="$OUT" \
             kernel/mystic_offsets_probe.o V=1
 
       - name: Dump offsets

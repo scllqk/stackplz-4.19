@@ -21,6 +21,8 @@ struct selftest_result {
     s32 task_tgid;
     u32 mm_nonzero;
     u32 matched;
+    u32 pid_level;
+    s32 thread_pid_nr;
     char task_comm[16];
     char helper_comm[16];
 };
@@ -70,6 +72,19 @@ int selftest_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     struct mm_struct *mm = NULL;
     bpf_probe_read(&mm, sizeof(mm), &task->mm);
     r->mm_nonzero = mm != NULL;
+
+    /* thread_pid -> level / numbers[0].nr is what namespace pid resolution
+     * uses; validating it catches a wrong pid/thread_pid offset. */
+    struct pid *pidp = NULL;
+    bpf_probe_read(&pidp, sizeof(pidp), &task->thread_pid);
+    if (pidp) {
+        u32 lvl = 0;
+        s32 nr = 0;
+        bpf_probe_read(&lvl, sizeof(lvl), &pidp->level);
+        bpf_probe_read(&nr, sizeof(nr), &pidp->numbers[0].nr);
+        r->pid_level = lvl;
+        r->thread_pid_nr = nr;
+    }
 
     /* Offset-independent reference values. */
     bpf_get_current_comm(&r->helper_comm, sizeof(r->helper_comm));
