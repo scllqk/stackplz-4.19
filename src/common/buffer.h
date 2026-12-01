@@ -5,6 +5,13 @@
 
 #define barrier()		asm volatile("" ::: "memory")
 
+/* 阻止 clang 把 "map_value + 变量偏移" 的指针计算提到判界之前。
+ * 被 hoist 的指针寄存器里保留的是判界前的 umax=0xffffffff，
+ * 而本内核 check_mem_region_access() 要求 umax < BPF_MAX_VAR_OFF(1<<29)，
+ * 于是报 "R1 unbounded memory access"。让被检查的标量流经一次空的内联
+ * 汇编，编译器就必须在判界之后重新计算任何依赖它的指针。 */
+#define launder_bounds(x)	asm volatile("" : "+r"(x))
+
 static __always_inline buf_t *get_buf(int idx)
 {
     return bpf_map_lookup_elem(&bufs, &idx);
@@ -36,6 +43,7 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
     u32 off = event->buf_off;
     if (off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
         return 0;
+    launder_bounds(off);
 
     event->args[off] = index;
     // 常量上界拷贝，避免 "map_value + 变量偏移" 直接进 helper
@@ -57,6 +65,7 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
     u32 off = event->buf_off;
     if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
         return 0;
+    launder_bounds(off);
 
     event->args[off] = index;
 
@@ -108,6 +117,7 @@ static __always_inline int save_str_arr_to_buf(event_data_t *event, const char _
 
         if (off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
             goto out;
+        launder_bounds(off);
 
         int sz = bpf_probe_read_user_str(&(event->args[off + sizeof(int)]), MAX_STRING_SIZE, argp);
         if (sz <= 0)
@@ -122,6 +132,7 @@ static __always_inline int save_str_arr_to_buf(event_data_t *event, const char _
         char ellipsis[] = "...";
         if (off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
             goto out;
+        launder_bounds(off);
         int sz = bpf_probe_read_kernel_str(&(event->args[off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
         if (sz > 0) {
             __builtin_memcpy(&(event->args[off]), &sz, sizeof(int));
@@ -143,6 +154,7 @@ static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 in
     u32 off = event->buf_off;
     if (off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
         return 0;
+    launder_bounds(off);
 
     event->args[off] = index;
 
