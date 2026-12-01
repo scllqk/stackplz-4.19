@@ -16,6 +16,19 @@
  * 拿不到可用寄存器，raw tracepoint 反而正常，所以两种方式都必须保留。
  */
 
+/* 打点：trace_printk 只在总次数小于 CAP 时输出，避免刷屏。
+ * 设备硬挂死时，trace_pipe 上最后一条 STAGE 就是死亡点。 */
+#define DBG_CAP 24
+static __always_inline void dbg_stage(u32 n)
+{
+    u32 k = 0;
+    u64 *c = bpf_map_lookup_elem(&dbg_marks, &k);
+    if (c == NULL) return;
+    if (*c >= DBG_CAP) return;
+    *c += 1;
+    bpf_printk("STAGE %d", n);
+}
+
 static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys_regs)
 {
     u64 syscallno = READ_KERN(sys_regs->syscallno);
@@ -197,19 +210,6 @@ static __always_inline int sys_exit_body(program_data_t *p, struct pt_regs *sys_
     mystic_stat_inc(MYSTIC_STAT_EXIT_SUBMITTED);
     events_perf_submit(p, SYSCALL_EXIT);
     return 0;
-}
-
-/* 打点：trace_printk 只在总次数小于 CAP 时输出，避免刷屏。
- * 设备硬挂死时，trace_pipe 上最后一条 STAGE 就是死亡点。 */
-#define DBG_CAP 24
-static __always_inline void dbg_stage(u32 n)
-{
-    u32 k = 0;
-    u64 *c = bpf_map_lookup_elem(&dbg_marks, &k);
-    if (c == NULL) return;
-    if (*c >= DBG_CAP) return;
-    *c += 1;
-    bpf_printk("STAGE %d", n);
 }
 
 /* ---- kprobe：按调用号精确挂载，触发量最小 ---- */
