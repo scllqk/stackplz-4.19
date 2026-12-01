@@ -688,6 +688,8 @@ type ModuleConfig struct {
     SyscallMode string
     // ProbeOnly 只挂程序计数、不做解析/提交，用于隔离"挂 BPF 到 syscall 路径"本身的风险
     ProbeOnly bool
+    // NoUserRead 禁止读用户内存（字符串/缓冲区留空）
+    NoUserRead bool
 
     UidWhitelist   []uint32
     UidBlacklist   []uint32
@@ -938,6 +940,9 @@ func (this *ModuleConfig) GetCommonFilter() CommonFilter {
     filter.trace_uid_group = this.TraceGroup
     filter.signal = this.KillSignal
     filter.tsignal = this.TKillSignal
+    if this.NoUserRead {
+        filter.no_user_read = 1
+    }
     return filter
 }
 

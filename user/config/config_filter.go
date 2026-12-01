@@ -18,6 +18,7 @@ type CommonFilter struct {
 	trace_uid_group uint32
 	signal          uint32
 	tsignal         uint32
+	no_user_read    uint32
 }
 
 type ThreadFilter struct {

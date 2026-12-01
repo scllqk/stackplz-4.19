@@ -47,6 +47,7 @@ type GlobalConfig struct {
     SyscallMode string
     ProbeOnly   bool
     ProbeLevel  int
+    NoUserRead  bool
     Buffer      uint32
     MaxOp       uint32
     BrkPid      int

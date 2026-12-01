@@ -44,8 +44,22 @@ static __noinline int op_read_reg(op_config_t *op, op_ctx_t *op_ctx, struct pt_r
     return 0;
 }
 
+// user_read_blocked 返回 1 表示当前配置禁止读用户内存。
+// 本内核（Mystic 4.19.325 + KernelPatch）上 bpf_probe_read*/read_str 读用户地址
+// 会让整个内核静默挂死，只能留空占位。
+static __always_inline int user_read_blocked(void)
+{
+    u32 k = 0;
+    common_filter_t *cf = bpf_map_lookup_elem(&common_filter, &k);
+    return (cf != NULL && cf->no_user_read == 1) ? 1 : 0;
+}
+
 static __noinline int op_read_pointer(op_config_t *op, op_ctx_t *op_ctx)
 {
+    if (user_read_blocked()) {
+        op_ctx->pointer_value = 0;
+        return 0;
+    }
     if (op->pre_code == OP_ADD_OFFSET) {
         bpf_probe_read(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)(op_ctx->read_addr + op->value));
     } else if (op->pre_code == OP_SUB_OFFSET) {
@@ -58,6 +72,11 @@ static __noinline int op_read_pointer(op_config_t *op, op_ctx_t *op_ctx)
 
 static __noinline int op_save_struct(program_data_t *p, op_config_t *op, op_ctx_t *op_ctx)
 {
+    if (user_read_blocked()) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        return 0;
+    }
     // fix memory tag
     op_ctx->read_addr = op_ctx->read_addr & 0xffffffffffff;
     if (op->pre_code == OP_SET_READ_COUNT) {
@@ -114,6 +133,11 @@ static __noinline int op_filter_string(op_config_t *op, op_ctx_t *op_ctx)
 
 static __noinline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
 {
+    if (user_read_blocked()) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        return 0;
+    }
     // fix memory tag
     op_ctx->read_addr = op_ctx->read_addr & 0xffffffffffff;
     u32 old_off = p->event->buf_off;
@@ -130,6 +154,13 @@ static __noinline int op_save_string(program_data_t *p, op_ctx_t *op_ctx)
 
 static __noinline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ctx)
 {
+    if (user_read_blocked()) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        return 0;
+    }
     u64 ptr = op_ctx->read_addr & 0xffffffffffff;
     bpf_probe_read(&ptr, sizeof(ptr), (void*) ptr);
     save_to_submit_buf(p->event, (void *)&ptr, sizeof(ptr), op_ctx->save_index);
@@ -148,6 +179,9 @@ static __noinline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ctx)
 
 static __noinline int op_read_std_string(op_ctx_t *op_ctx)
 {
+    if (user_read_blocked()) {
+        return 0;
+    }
     // 搭配 OP_SAVE_STRING 使用 这里仅计算实际的字符串地址
     u64 ptr = op_ctx->read_addr & 0xffffffffffff;
     u8 value;

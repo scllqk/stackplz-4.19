@@ -10,6 +10,9 @@ typedef struct common_filter {
     u32 trace_uid_group;
     u32 signal;
     u32 tsignal;
+    /* 1 = 禁止读用户内存（本内核上 bpf_probe_read* 读用户地址会硬挂死），
+     * 相关参数留空占位，保证事件结构不变 */
+    u32 no_user_read;
 } common_filter_t;
 
 typedef struct args {
