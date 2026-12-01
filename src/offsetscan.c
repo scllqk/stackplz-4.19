@@ -58,7 +58,7 @@ int offsetscan_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     r->tid = (u32)pid_tgid;
     r->tgid = pid_tgid >> 32;
     bpf_get_current_comm(&r->comm, sizeof(r->comm));
-    bpf_probe_read(r->raw, sizeof(r->raw), (void *)task);
+    bpf_probe_read_kernel(r->raw, sizeof(r->raw), (void *)task);
     r->done = 1;
     return 0;
 }
