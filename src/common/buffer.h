@@ -70,12 +70,17 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
 
     // Read bytes into buffer
     if (size > 0) {
+        // 内联后验证器看不到 size 的上界，显式夹到常量界内
+        u32 len = size;
+        if (len > (MAX_BYTES_ARR_SIZE - 1)) {
+            len = MAX_BYTES_ARR_SIZE - 1;
+        }
         // ptr 是目标进程的用户缓冲区，必须走 helper 112
         if (bpf_probe_read_user(&(event->args[event->buf_off + 1 + sizeof(int)]),
-                        size & (MAX_BYTES_ARR_SIZE - 1),
+                        len,
                         ptr) == 0) {
             // We update buf_off only if all writes were successful
-            event->buf_off += size + 1 + sizeof(int);
+            event->buf_off += len + 1 + sizeof(int);
             event->context.argnum++;
             return 1;
         }
