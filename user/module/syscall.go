@@ -503,7 +503,7 @@ func (this *MSyscall) watchStats() {
         LastNr8   uint64
         LastComm  uint64
     }
-    tick := time.NewTicker(2 * time.Second)
+    tick := time.NewTicker(time.Second)
     defer tick.Stop()
     var prev stats
     for {
@@ -527,7 +527,11 @@ func (this *MSyscall) watchStats() {
                     }
                 }
                 if len(parts) > 0 {
-                    this.logger.Printf("stats: %s", strings.Join(parts, " "))
+                    line := strings.Join(parts, " ")
+                    this.logger.Printf("stats: %s", line)
+                    // 同步进内核日志：硬挂死时磁盘日志可能丢，dmesg 已经被
+                    // 另一侧实时读走，死亡瞬间的计数就是现场。
+                    util.Kmsgf("stats %s", line)
                 }
                 this.logger.Printf("stats-ctx: uid=%d pid=%d tid=%d comm=%q syscallno=%d x8=%d",
                     s.LastUid, s.LastPid, s.LastTid, commOf(s.LastComm), s.LastNr, s.LastNr8)
