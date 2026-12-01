@@ -2,6 +2,7 @@ package util
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"strings"
@@ -14,29 +15,50 @@ import (
 	"stackplz/assets"
 )
 
+const scanBytes = 2560
+
 // 与 src/offsetscan.c 的 struct scan_result 对应
 type scanResult struct {
-	Tid      uint32
-	Tgid     uint32
-	Np       uint32
-	Nt       uint32
-	Nc       uint32
-	Done     uint32
-	PidHits  [16]uint32
-	TgidHits [16]uint32
-	CommHits [16]uint32
-	Comm     [16]byte
+	Tid  uint32
+	Tgid uint32
+	Done uint32
+	Pad  uint32
+	Comm [16]byte
+	Raw  [scanBytes]byte
 }
 
-func fmtHits(h []uint32, n uint32) string {
-	parts := make([]string, 0, n)
-	for i := uint32(0); i < n && i < uint32(len(h)); i++ {
-		parts = append(parts, fmt.Sprintf("%d", h[i]))
+func hitList(vals []uint32) string {
+	parts := make([]string, 0, len(vals))
+	for _, v := range vals {
+		parts = append(parts, fmt.Sprintf("%d", v))
+	}
+	if len(parts) == 0 {
+		return "-"
 	}
 	return strings.Join(parts, ",")
 }
 
-// ScanOffsets 在运行内核上扫描 task_struct，打印 tid/tgid/comm 命中的偏移。
+func scanRaw(r *scanResult) (pidHits, tgidHits, commHits []uint32) {
+	tid, tgid := r.Tid, r.Tgid
+	var comm0 [8]byte
+	copy(comm0[:], r.Comm[:8])
+
+	for off := 0; off+8 <= scanBytes; off += 4 {
+		v := binary.LittleEndian.Uint32(r.Raw[off : off+4])
+		if v == tid {
+			pidHits = append(pidHits, uint32(off))
+		}
+		if v == tgid {
+			tgidHits = append(tgidHits, uint32(off))
+		}
+		if bytes.Equal(r.Raw[off:off+8], comm0[:]) {
+			commHits = append(commHits, uint32(off))
+		}
+	}
+	return
+}
+
+// ScanOffsets 在运行内核上定位 task_struct 的 pid/tgid/comm 真实偏移。
 // 用于内核构建配置无法精确复现时校准 static offset。
 func ScanOffsets() (string, error) {
 	obj, err := assets.Asset("user/assets/offsetscan.o")
@@ -89,8 +111,7 @@ func ScanOffsets() (string, error) {
 		return "", fmt.Errorf("offsetscan: no sample captured")
 	}
 
-	return fmt.Sprintf("scan on %s\n  tid=%d hits: %s\n  tgid=%d hits: %s\n  comm=%q hits: %s",
-		KernelRelease(), res.Tid, fmtHits(res.PidHits[:], res.Np),
-		res.Tgid, fmtHits(res.TgidHits[:], res.Nt),
-		cstr(res.Comm[:]), fmtHits(res.CommHits[:], res.Nc)), nil
+	ph, th, ch := scanRaw(&res)
+	return fmt.Sprintf("scan on %s\n  tid=%d  hits: %s\n  tgid=%d hits: %s\n  comm=%q hits: %s",
+		KernelRelease(), res.Tid, hitList(ph), res.Tgid, hitList(th), cstr(res.Comm[:]), hitList(ch)), nil
 }

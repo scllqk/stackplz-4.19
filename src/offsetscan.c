@@ -2,34 +2,23 @@
 /*
  * task_struct offset scanner.
  *
- * For kernels whose build config we cannot reproduce exactly, this finds the
- * real offsets on the running kernel: it walks the first 2.5 KB of the current
- * task_struct and records every offset where
- *   - a u32 equals this task's tid
- *   - a u32 equals this task's tgid
- *   - 8 bytes equal the first 8 bytes of the task comm
- *
- * Everything is bpf_probe_read (fault-safe), no writes outside our map.
+ * Copies the first SCAN_BYTES of the current task_struct into a map value;
+ * the actual scanning happens in userspace (no loops, no verifier pain).
+ * bpf_probe_read is fault-safe, so reading past the object is harmless.
  */
 #include "vmlinux_419.h"
 
 #include "bpf_helpers.h"
 
 #define SCAN_BYTES 2560
-#define SCAN_STEP  4
-#define MAX_HITS   16
 
 struct scan_result {
     u32 tid;
     u32 tgid;
-    u32 np;
-    u32 nt;
-    u32 nc;
     u32 done;
-    u32 pid_hits[MAX_HITS];
-    u32 tgid_hits[MAX_HITS];
-    u32 comm_hits[MAX_HITS];
+    u32 pad;
     char comm[16];
+    char raw[SCAN_BYTES];
 };
 
 struct {
@@ -66,37 +55,10 @@ int offsetscan_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     if (!r || r->done)
         return 0;
 
-    u32 tid = (u32)pid_tgid;
-    u32 tgid = pid_tgid >> 32;
-    r->tid = tid;
-    r->tgid = tgid;
+    r->tid = (u32)pid_tgid;
+    r->tgid = pid_tgid >> 32;
     bpf_get_current_comm(&r->comm, sizeof(r->comm));
-
-#pragma unroll
-    for (int i = 0; i < SCAN_BYTES / SCAN_STEP; i++) {
-        u32 off = i * SCAN_STEP;
-        u32 v = 0;
-        char buf[8];
-
-        bpf_probe_read(&v, sizeof(v), (void *)task + off);
-        if (v == tid && r->np < MAX_HITS) {
-            r->pid_hits[r->np] = off;
-            r->np += 1;
-        }
-        if (v == tgid && r->nt < MAX_HITS) {
-            r->tgid_hits[r->nt] = off;
-            r->nt += 1;
-        }
-        bpf_probe_read(buf, sizeof(buf), (void *)task + off);
-        if (buf[0] == r->comm[0] && buf[1] == r->comm[1] &&
-            buf[2] == r->comm[2] && buf[3] == r->comm[3] &&
-            buf[4] == r->comm[4] && buf[5] == r->comm[5] &&
-            buf[6] == r->comm[6] && buf[7] == r->comm[7] && r->nc < MAX_HITS) {
-            r->comm_hits[r->nc] = off;
-            r->nc += 1;
-        }
-    }
-
+    bpf_probe_read(r->raw, sizeof(r->raw), (void *)task);
     r->done = 1;
     return 0;
 }
