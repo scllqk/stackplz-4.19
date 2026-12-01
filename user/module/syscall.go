@@ -71,7 +71,7 @@ func (this *MSyscall) start() error {
         return fmt.Errorf("%s\tload spec failed: %v", this.Name(), err)
     }
     coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
-        Programs: ebpf.ProgramOptions{LogSize: 8 << 20},
+        Programs: ebpf.ProgramOptions{LogLevel: 2, LogSize: 64 << 20},
     })
     if err != nil {
         return fmt.Errorf("%s\tload programs failed: %v", this.Name(), err)
