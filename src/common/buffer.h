@@ -20,16 +20,19 @@ static __always_inline buf_t *get_buf(int idx)
 // The biggest element that can be saved with this function should be defined here
 #define MAX_ELEMENT_SIZE sizeof(struct sockaddr_un)
 
-/* 本内核上验证器的两个硬约束（对内联后的代码同样生效）：
- *  1. 不能有 bpf-to-bpf 子程序调用（arm64 JIT 缺 bpf_jit_get_func_addr），
- *     所以这些函数全部 __always_inline；
+/* 本内核上验证器的两个硬约束：
+ *  1. 早前一度认为本内核不支持 bpf-to-bpf 子程序调用，故把所有函数强制内联；
+ *     实测推翻：kernel/bpf/verifier.c:11396 有 jit_subprogs()，它会把
+ *     BPF_PSEUDO_CALL 的 imm 改写成 func[n]->bpf_func - __bpf_call_base，
+ *     再重跑一次 JIT，子程序调用是通的。全内联反而把 read_args 撑到验证器
+ *     无法完成状态推导，所以这里改回 __noinline，让验证器按子程序分别验；
  *  2. 内联后对 event->buf_off 的重复读取会让验证器丢掉边界信息，
  *     表现为 "unbounded memory access"。因此统一做法是：
  *     先把偏移取进局部变量、对局部值做一次判界，之后所有访问都用局部值，
  *     最后再写回 event->buf_off。
  */
 
-static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），必须走内核读
     if (size == 0 || size > MAX_ELEMENT_SIZE)
@@ -58,7 +61,7 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
     return 1;
 }
 
-static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... bytes ... ]
 
@@ -95,7 +98,7 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
 #define MAX_STR_ARR_ELEM      128
 #define __user
 
-static __always_inline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
+static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
 {
     // Data saved to submit buf: [index][string count][str1 size][str1]...
 
@@ -147,7 +150,7 @@ out:
     return 1;
 }
 
-static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
+static __noinline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... string ... ]
 
