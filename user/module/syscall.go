@@ -218,17 +218,7 @@ func (this *MSyscall) update_map(map_name string, filter_key uint32, filter_valu
         panic(fmt.Sprintf("update [%s] failed, err:%v", map_name, err))
     }
     if this.mconf.Debug {
-        this.logger.Printf("update %s success, count:%d, whitelist:%d, trace_mode:%d",
-            map_name, len(syscall_Points), len(this.mconf.SysCallConf.SysWhitelist), this.mconf.SysCallConf.TraceMode)
-        util.Kmsgf("point_args %s count=%d whitelist=%v mode=%d", map_name, len(syscall_Points),
-            this.mconf.SysCallConf.SysWhitelist, this.mconf.SysCallConf.TraceMode)
-        for i, sp := range syscall_Points {
-            if i >= 4 {
-                break
-            }
-            util.Kmsgf("point[%d] name=%s nr=%d enter_args=%d exit_args=%d",
-                i, sp.Name, sp.Nr, len(sp.EnterPointArgs), len(sp.ExitPointArgs))
-        }
+        this.logger.Printf("update %s success", map_name)
     }
 }
 
@@ -415,7 +405,17 @@ func (this *MSyscall) update_sysenter_point_args() {
         }
     }
     if this.mconf.Debug {
-        this.logger.Printf("update %s success", map_name)
+        this.logger.Printf("update %s success, count:%d, whitelist:%v, mode:%d",
+            map_name, len(syscall_Points), this.mconf.SysCallConf.SysWhitelist, this.mconf.SysCallConf.TraceMode)
+        util.Kmsgf("point_args %s count=%d whitelist=%v mode=%d", map_name, len(syscall_Points),
+            this.mconf.SysCallConf.SysWhitelist, this.mconf.SysCallConf.TraceMode)
+        for i, sp := range syscall_Points {
+            if i >= 4 {
+                break
+            }
+            util.Kmsgf("point[%d] name=%s nr=%d enter_args=%d exit_args=%d",
+                i, sp.Name, sp.Nr, len(sp.EnterPointArgs), len(sp.ExitPointArgs))
+        }
     }
 }
 
