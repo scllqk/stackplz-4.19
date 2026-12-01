@@ -125,21 +125,33 @@ func (this *MSyscall) attachSyscalls() error {
         if point == nil {
             continue
         }
-        symbol := "__arm64_sys_" + point.Name
-        kl, err := link.Kprobe(symbol, enterProg, nil)
-        if err != nil {
-            this.logger.Printf("%s\tskip %s: %v", this.Name(), symbol, err)
-            continue
+        // 64 位走 __arm64_sys_*，32 位进程走 __arm64_compat_sys_*；
+        // 两个都试着挂，符号不存在就跳过（不是所有 syscall 都有 compat 版本）
+        symbols := []string{"__arm64_sys_" + point.Name}
+        if this.mconf.Is32Bit {
+            symbols = append(symbols, "__arm64_compat_sys_"+point.Name)
         }
-        this.links = append(this.links, kl)
+        ok := 0
+        for _, symbol := range symbols {
+            kl, err := link.Kprobe(symbol, enterProg, nil)
+            if err != nil {
+                this.logger.Printf("%s\tskip %s: %v", this.Name(), symbol, err)
+                continue
+            }
+            this.links = append(this.links, kl)
 
-        kr, err := link.Kretprobe(symbol, exitProg, nil)
-        if err != nil {
-            this.logger.Printf("%s\tskip kretprobe %s: %v", this.Name(), symbol, err)
-            continue
+            kr, err := link.Kretprobe(symbol, exitProg, nil)
+            if err != nil {
+                this.logger.Printf("%s\tskip kretprobe %s: %v", this.Name(), symbol, err)
+                _ = kl.Close()
+                continue
+            }
+            this.links = append(this.links, kr)
+            ok++
         }
-        this.links = append(this.links, kr)
-        attached++
+        if ok > 0 {
+            attached++
+        }
     }
     if attached == 0 {
         return fmt.Errorf("%s\t没有成功挂上任何系统调用", this.Name())
