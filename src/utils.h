@@ -61,11 +61,11 @@ static __noinline int op_read_pointer(op_config_t *op, op_ctx_t *op_ctx)
         return 0;
     }
     if (op->pre_code == OP_ADD_OFFSET) {
-        bpf_probe_read(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)(op_ctx->read_addr + op->value));
+        bpf_probe_read_user(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)(op_ctx->read_addr + op->value));
     } else if (op->pre_code == OP_SUB_OFFSET) {
-        bpf_probe_read(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)(op_ctx->read_addr - op->value));
+        bpf_probe_read_user(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)(op_ctx->read_addr - op->value));
     } else {
-        bpf_probe_read(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)op_ctx->read_addr);
+        bpf_probe_read_user(&op_ctx->pointer_value, sizeof(op_ctx->pointer_value), (void*)op_ctx->read_addr);
     }
     return 0;
 }
@@ -162,7 +162,7 @@ static __noinline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ctx)
         return 0;
     }
     u64 ptr = op_ctx->read_addr & 0xffffffffffff;
-    bpf_probe_read(&ptr, sizeof(ptr), (void*) ptr);
+    bpf_probe_read_user(&ptr, sizeof(ptr), (void*) ptr);
     save_to_submit_buf(p->event, (void *)&ptr, sizeof(ptr), op_ctx->save_index);
     op_ctx->save_index += 1;
     // 每次取出后使用前都要 fix 很坑
@@ -185,12 +185,12 @@ static __noinline int op_read_std_string(op_ctx_t *op_ctx)
     // 搭配 OP_SAVE_STRING 使用 这里仅计算实际的字符串地址
     u64 ptr = op_ctx->read_addr & 0xffffffffffff;
     u8 value;
-    bpf_probe_read(&value, sizeof(value), (void*) ptr);
+    bpf_probe_read_user(&value, sizeof(value), (void*) ptr);
     if ((value & 1) == 0) {
         ptr += 1;
     } else {
         ptr += 8 * 2;
-        bpf_probe_read(&ptr, sizeof(ptr), (void*) ptr);
+        bpf_probe_read_user(&ptr, sizeof(ptr), (void*) ptr);
     }
     op_ctx->read_addr = ptr;
     return 0;

@@ -31,8 +31,8 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     if (event->buf_off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
         return 0;
 
-    // Read into buffer
-    if (bpf_probe_read(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
+    // Read into buffer（用户地址走 helper 112）
+    if (bpf_probe_read_user(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
         // We update buf_off only if all writes were successful
         event->buf_off += size + 1;
         event->context.argnum++;
@@ -174,8 +174,11 @@ static __noinline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
         return 0;
 
     // Read into buffer
+    /* 用户地址必须用 helper 113（probe_read_user_str）。老的 helper 45 在这棵
+     * 4.19.325 内核上按 `unsafe_ptr < TASK_SIZE` 猜地址空间，猜错会走
+     * set_fs(KERNEL_DS) 的内核读路径，实测直接让整机静默挂死。 */
     int sz =
-        bpf_probe_read_str(&(event->args[event->buf_off + 1 + sizeof(int)]), MAX_STRING_SIZE, ptr);
+        bpf_probe_read_user_str(&(event->args[event->buf_off + 1 + sizeof(int)]), MAX_STRING_SIZE, ptr);
     if (sz > 0) {
         barrier();
         // Satisfy verifier for probe read
