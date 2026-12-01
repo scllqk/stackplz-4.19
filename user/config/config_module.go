@@ -684,6 +684,9 @@ type ModuleConfig struct {
     SelfPid     uint32
     PkgNamelist []string
 
+    // SyscallMode 系统调用挂载方式：kprobe | raw（见 cli 的 --syscall-mode）
+    SyscallMode string
+
     UidWhitelist   []uint32
     UidBlacklist   []uint32
     PidWhitelist   []uint32

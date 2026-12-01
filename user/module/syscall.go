@@ -111,7 +111,39 @@ func (this *MSyscall) start() error {
 // attachSyscalls 把同一个 BPF 程序挂到每个目标系统调用的内核包装函数上。
 // __arm64_sys_<name> 的第一个参数就是 syscall 的 pt_regs，和 raw tracepoint
 // 拿到的是同一份寄存器，所以参数解析逻辑可以原样复用。
+// attachRawSyscalls 用 raw_tracepoint 挂全系统 sys_enter/sys_exit。
+// 适用于 kprobe 程序拿不到 ctx 的内核（实测 Mystic 4.19.325 + KernelPatch）。
+func (this *MSyscall) attachRawSyscalls() error {
+    enterProg, ok := this.coll.Programs["raw_sys_enter"]
+    if !ok {
+        return fmt.Errorf("%s\tprogram raw_sys_enter not found", this.Name())
+    }
+    exitProg, ok := this.coll.Programs["raw_sys_exit"]
+    if !ok {
+        return fmt.Errorf("%s\tprogram raw_sys_exit not found", this.Name())
+    }
+    el, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "sys_enter", Program: enterProg})
+    if err != nil {
+        return fmt.Errorf("%s\tattach raw sys_enter: %w", this.Name(), err)
+    }
+    this.links = append(this.links, el)
+    xl, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "sys_exit", Program: exitProg})
+    if err != nil {
+        _ = el.Close()
+        this.links = nil
+        return fmt.Errorf("%s\tattach raw sys_exit: %w", this.Name(), err)
+    }
+    this.links = append(this.links, xl)
+    this.logger.Printf("%s\tsyscall raw tracepoint attached: sys_enter/sys_exit", this.Name())
+    this.logger.Printf("phase: kprobes attached")
+    util.Kmsgf("phase: kprobes attached")
+    return nil
+}
+
 func (this *MSyscall) attachSyscalls() error {
+    if this.mconf != nil && this.mconf.SyscallMode == "raw" {
+        return this.attachRawSyscalls()
+    }
     enterProg, ok := this.coll.Programs["kprobe_sys_enter"]
     if !ok {
         return fmt.Errorf("%s\tprogram kprobe_sys_enter not found", this.Name())

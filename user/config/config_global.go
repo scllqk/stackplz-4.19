@@ -42,6 +42,9 @@ type GlobalConfig struct {
     // 默认关闭：它会为设备上每个进程的每次内存映射发一条事件，启动一个 App
     // 就是上百条；实测这台 4.19 内核在这种事件洪流下会硬挂死。
     Proc        bool
+    // SyscallMode 系统调用挂载方式：kprobe（按调用号精确挂）或 raw（raw_tracepoint）。
+    // 实测 Mystic 4.19.325 + KernelPatch 上 kprobe 程序拿不到 ctx 寄存器，raw 正常。
+    SyscallMode string
     Buffer      uint32
     MaxOp       uint32
     BrkPid      int

@@ -91,6 +91,11 @@ func NewLogger(log_path string) *log.Logger {
 var gconfig = config.NewGlobalConfig()
 var mconfig = config.NewModuleConfig()
 
+func init() {
+    // 命令行开关必须在 mconfig 初始化后再同步，模块只能看到 mconfig
+    mconfig.SyscallMode = "kprobe"
+}
+
 // 只在 --scan-offsets 时使用：在运行内核上扫描 task_struct 真实偏移
 var scanOffsets bool
 
@@ -425,6 +430,8 @@ func runFunc(command *cobra.Command, args []string) {
         rpc.StartRpcServer(stopper, gconfig.RpcPath)
         os.Exit(0)
     }
+    mconfig.SyscallMode = gconfig.SyscallMode
+
     var runMods uint8
     var runModules = make(map[string]module.IModule)
     var wg sync.WaitGroup
@@ -700,6 +707,7 @@ func init() {
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Debug, "debug", "d", false, "enable debug logging")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Quiet, "quiet", "q", false, "wont logging to terminal when used")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Proc, "proc", false, "track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels")
+    rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "kprobe", "how to hook syscalls: kprobe (per-syscall) or raw (raw_tracepoint, for kernels where kprobe ctx is broken)")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Color, "color", false, "enable color for log file")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.FmtJson, "json", "j", false, "log event as json format")
     rootCmd.PersistentFlags().StringVarP(&gconfig.LogFile, "out", "o", "stackplz_tmp.log", "save the log to file")
