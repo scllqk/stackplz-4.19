@@ -19,9 +19,13 @@
 /* 打点：trace_printk 只在总次数小于 CAP 时输出，避免刷屏。
  * 设备硬挂死时，trace_pipe 上最后一条 STAGE 就是死亡点。 */
 
-static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys_regs)
+static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys_regs, u64 syscallno_tp)
 {
-    u64 syscallno = READ_KERN(sys_regs->syscallno);
+    /* 调用号以 tracepoint 的 id 为准（raw_tracepoint/sys_enter 的 args[1]），
+     * 实测本内核 regs->syscallno 读出来是 0，改用不依赖 pt_regs 布局的来源。 */
+    u64 syscallno = syscallno_tp;
+    if (syscallno == (u64)-1)
+        syscallno = READ_KERN(sys_regs->syscallno);   // kprobe 路径兜底
     u32 sysno = (u32)syscallno;
 
     u32 probe_key = 0;
@@ -238,7 +242,8 @@ int kprobe_sys_enter(struct pt_regs *regs)
         mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
         return 0;
     }
-    return sys_enter_body(&p, sys_regs);
+    /* kprobe 路径拿不到 tracepoint 的 id，交给内部按 pt_regs 兜底 */
+    return sys_enter_body(&p, sys_regs, (u64)-1);
 }
 
 SEC("kretprobe/__arm64_sys_openat")
@@ -287,7 +292,7 @@ int raw_sys_enter(struct bpf_raw_tracepoint_args *ctx)
         mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
         return 0;
     }
-    return sys_enter_body(&p, sys_regs);
+    return sys_enter_body(&p, sys_regs, (u64)ctx->args[1]);
 }
 
 SEC("raw_tracepoint/sys_exit")
