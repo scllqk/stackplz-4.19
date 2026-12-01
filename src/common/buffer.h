@@ -13,195 +13,140 @@ static __always_inline buf_t *get_buf(int idx)
 // The biggest element that can be saved with this function should be defined here
 #define MAX_ELEMENT_SIZE sizeof(struct sockaddr_un)
 
+/* 本内核上验证器的两个硬约束（对内联后的代码同样生效）：
+ *  1. 不能有 bpf-to-bpf 子程序调用（arm64 JIT 缺 bpf_jit_get_func_addr），
+ *     所以这些函数全部 __always_inline；
+ *  2. 内联后对 event->buf_off 的重复读取会让验证器丢掉边界信息，
+ *     表现为 "unbounded memory access"。因此统一做法是：
+ *     先把偏移取进局部变量、对局部值做一次判界，之后所有访问都用局部值，
+ *     最后再写回 event->buf_off。
+ */
+
 static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
-    // Data saved to submit buf: [index][ ... buffer[size] ... ]
-
-    if (size == 0)
+    // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），必须走内核读
+    if (size == 0 || size > MAX_ELEMENT_SIZE)
         return 0;
 
-    barrier();
-    if (event->buf_off > ARGS_BUF_SIZE - 1)
+    u32 off = event->buf_off;
+    if (off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
         return 0;
 
-    // Save argument index
-    event->args[event->buf_off] = index;
+    event->args[off] = index;
 
-    // Satisfy verifier
-    if (event->buf_off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))
+    if (bpf_probe_read_kernel(&(event->args[off + 1]), size, ptr) != 0)
         return 0;
 
-    // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），
-    // 必须走内核读；用 helper 112 读内核地址会把 probe_user_read 的
-    // set_fs(USER_DS)+access_ok 路径踩坏，实测整机静默挂死。
-    if (bpf_probe_read_kernel(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
-        // We update buf_off only if all writes were successful
-        event->buf_off += size + 1;
-        event->context.argnum++;
-        return 1;
-    }
-
-    return 0;
+    event->buf_off = off + size + 1;
+    event->context.argnum++;
+    return 1;
 }
 
 static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... bytes ... ]
 
-    // if (size == 0)
-    //     return 0;
-
-    if (event->buf_off > ARGS_BUF_SIZE - 1)
+    u32 off = event->buf_off;
+    if (off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
         return 0;
 
-    // Save argument index
-    event->args[event->buf_off] = index;
+    event->args[off] = index;
 
-    if (event->buf_off > ARGS_BUF_SIZE - (sizeof(int) + 1))
+    u32 len = size;
+    if (len > MAX_BYTES_ARR_SIZE - 1)
+        len = MAX_BYTES_ARR_SIZE - 1;
+
+    if (bpf_probe_read_kernel(&(event->args[off + 1]), sizeof(int), &len) != 0)
         return 0;
 
-    // Save size to buffer
-    if (bpf_probe_read_kernel(&(event->args[event->buf_off + 1]), sizeof(int), &size) != 0) {
-        return 0;
-    }
-
-    if (event->buf_off > ARGS_BUF_SIZE - (MAX_BYTES_ARR_SIZE + 1 + sizeof(int)))
-        return 0;
-
-    // Read bytes into buffer
-    if (size > 0) {
-        // 内联后验证器看不到 size 的上界，显式夹到常量界内
-        u32 len = size;
-        if (len > (MAX_BYTES_ARR_SIZE - 1)) {
-            len = MAX_BYTES_ARR_SIZE - 1;
-        }
+    if (len > 0) {
         // ptr 是目标进程的用户缓冲区，必须走 helper 112
-        if (bpf_probe_read_user(&(event->args[event->buf_off + 1 + sizeof(int)]),
-                        len,
-                        ptr) == 0) {
-            // We update buf_off only if all writes were successful
-            event->buf_off += len + 1 + sizeof(int);
-            event->context.argnum++;
-            return 1;
-        }
-    } else {
-        event->buf_off += size + 1 + sizeof(int);
-        event->context.argnum++;
-        return 1;
+        if (bpf_probe_read_user(&(event->args[off + 1 + sizeof(int)]), len, ptr) != 0)
+            return 0;
     }
 
-    return 0;
+    event->buf_off = off + len + 1 + sizeof(int);
+    event->context.argnum++;
+    return 1;
 }
 
 // #define MAX_STR_ARR_ELEM      38
 #define MAX_STR_ARR_ELEM      128
 #define __user
 
-static __always_inline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index) {
-    // Data saved to submit buf: [index][string count][str1 size][str1][str2 size][str2]...
+static __always_inline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
+{
+    // Data saved to submit buf: [index][string count][str1 size][str1]...
 
     u8 elem_num = 0;
+    u32 off = event->buf_off;
 
-    if (event->buf_off > ARGS_BUF_SIZE - 1)
+    if (off > ARGS_BUF_SIZE - 2)
         return 0;
 
-    // Save argument index
-    event->args[event->buf_off] = index;
-
-    // Save space for number of elements (1 byte)
-    u32 orig_off = event->buf_off + 1;
-    event->buf_off += 2;
+    event->args[off] = index;
+    u32 orig_off = off + 1;
+    off += 2;
 
 #pragma unroll
     for (int i = 0; i < MAX_STR_ARR_ELEM; i++) {
         const char *argp = NULL;
-        bpf_probe_read_kernel(&argp, sizeof(argp), &ptr[i]);
-        if (!argp)
+        if (bpf_probe_read_user(&argp, sizeof(argp), &ptr[i]) != 0 || !argp)
             goto out;
 
-        if (event->buf_off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
-            // not enough space - return
+        if (off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
             goto out;
 
-        // Read into buffer
-        int sz =
-            bpf_probe_read_user_str(&(event->args[event->buf_off + sizeof(int)]), MAX_STRING_SIZE, argp);
-        if (sz > 0) {
-            if (event->buf_off > ARGS_BUF_SIZE - sizeof(int))
-                // Satisfy validator
-                goto out;
-            // bpf_probe_read(&(event->args[event->buf_off]), sizeof(int), &sz);
-            __builtin_memcpy(&(event->args[event->buf_off]), &sz, sizeof(int));
-            event->buf_off += sz + sizeof(int);
-            elem_num++;
-            continue;
-        } else {
+        int sz = bpf_probe_read_user_str(&(event->args[off + sizeof(int)]), MAX_STRING_SIZE, argp);
+        if (sz <= 0)
             goto out;
-        }
-    }
-    // handle truncated argument list
-    char ellipsis[] = "...";
-    if (event->buf_off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
-        // not enough space - return
-        goto out;
 
-    // Read into buffer
-    int sz =
-        bpf_probe_read_kernel_str(&(event->args[event->buf_off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
-    if (sz > 0) {
-        if (event->buf_off > ARGS_BUF_SIZE - sizeof(int))
-            // Satisfy validator
-            goto out;
-        // bpf_probe_read(&(event->args[event->buf_off]), sizeof(int), &sz);
-        __builtin_memcpy(&(event->args[event->buf_off]), &sz, sizeof(int));
-        event->buf_off += sz + sizeof(int);
+        __builtin_memcpy(&(event->args[off]), &sz, sizeof(int));
+        off += sz + sizeof(int);
         elem_num++;
     }
+    {
+        // handle truncated argument list
+        char ellipsis[] = "...";
+        if (off > ARGS_BUF_SIZE - MAX_STRING_SIZE - sizeof(int))
+            goto out;
+        int sz = bpf_probe_read_kernel_str(&(event->args[off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
+        if (sz > 0) {
+            __builtin_memcpy(&(event->args[off]), &sz, sizeof(int));
+            off += sz + sizeof(int);
+            elem_num++;
+        }
+    }
 out:
-    // save number of elements in the array
-    if (orig_off > ARGS_BUF_SIZE - 1)
-        return 0;
     event->args[orig_off] = elem_num;
+    event->buf_off = off;
     event->context.argnum++;
     return 1;
 }
-
 
 static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... string ... ]
 
-    if (event->buf_off > ARGS_BUF_SIZE - 1)
+    u32 off = event->buf_off;
+    if (off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
         return 0;
 
-    // Save argument index
-    event->args[event->buf_off] = index;
+    event->args[off] = index;
 
-    // Satisfy verifier for probe read
-    if (event->buf_off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
-        return 0;
-
-    // Read into buffer
     /* 用户地址必须用 helper 113（probe_read_user_str）。老的 helper 45 在这棵
      * 4.19.325 内核上按 `unsafe_ptr < TASK_SIZE` 猜地址空间，猜错会走
      * set_fs(KERNEL_DS) 的内核读路径，实测直接让整机静默挂死。 */
-    int sz =
-        bpf_probe_read_user_str(&(event->args[event->buf_off + 1 + sizeof(int)]), MAX_STRING_SIZE, ptr);
-    if (sz > 0) {
-        barrier();
-        // Satisfy verifier for probe read
-        if (event->buf_off > ARGS_BUF_SIZE - (MAX_STRING_SIZE + 1 + sizeof(int)))
-            return 0;
+    int sz = bpf_probe_read_user_str(&(event->args[off + 1 + sizeof(int)]), MAX_STRING_SIZE, ptr);
+    if (sz <= 0)
+        return 0;
 
-        __builtin_memcpy(&(event->args[event->buf_off + 1]), &sz, sizeof(int));
-        event->buf_off += sz + sizeof(int) + 1;
-        event->context.argnum++;
-        return 1;
-    }
-
-    return 0;
+    barrier();
+    __builtin_memcpy(&(event->args[off + 1]), &sz, sizeof(int));
+    event->buf_off = off + sz + sizeof(int) + 1;
+    event->context.argnum++;
+    return 1;
 }
-
 
 static __always_inline int events_perf_submit(program_data_t *p, u32 id)
 {
@@ -244,7 +189,6 @@ static __always_inline u32 strcmp_by_map(op_ctx_t* op_ctx, arg_filter_t *filter)
     }
     bpf_probe_read_user(str_value->str_val, read_str_len, (void*) op_ctx->read_addr);
     // map的key最好是一个不变的内容 否则会引起一些奇怪的冲突
-    // 将预设规则的字符串更新到读取结果更新到 read_str_len 其实就是预设规则字符串长度
     bpf_map_update_elem(&str_buf, filter->str_val, &read_str_len, BPF_ANY);
     // 将字符串读取结果作为 key 从 map 中取值
     // 取到了那就是匹配了 没取到则不匹配
