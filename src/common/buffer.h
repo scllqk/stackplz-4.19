@@ -13,7 +13,7 @@ static __always_inline buf_t *get_buf(int idx)
 // The biggest element that can be saved with this function should be defined here
 #define MAX_ELEMENT_SIZE sizeof(struct sockaddr_un)
 
-static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][ ... buffer[size] ... ]
 
