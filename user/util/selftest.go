@@ -25,6 +25,7 @@ type selftestResult struct {
 	Matched     uint32
 	PidLevel    uint32
 	ThreadPidNr int32
+	LeaderPid   int32
 	TaskComm    [16]byte
 	HelperComm  [16]byte
 }
@@ -117,9 +118,15 @@ func LayoutSelfTest() (string, error) {
 	if res.PidLevel != 0 {
 		bad = append(bad, fmt.Sprintf("thread_pid->level=%d, expected 0 (init pid ns)", res.PidLevel))
 	}
-	if res.ThreadPidNr != int32(res.HostTgid) {
-		bad = append(bad, fmt.Sprintf("thread_pid->numbers[0].nr=%d but host tgid=%d",
-			res.ThreadPidNr, res.HostTgid))
+	// thread_pid 是线程自己的 pid，只能和 host tid 比
+	if res.ThreadPidNr != int32(res.HostTid) {
+		bad = append(bad, fmt.Sprintf("thread_pid->numbers[0].nr=%d but host tid=%d",
+			res.ThreadPidNr, res.HostTid))
+	}
+	// group_leader->pid 才是进程 pid
+	if res.LeaderPid != int32(res.HostTgid) {
+		bad = append(bad, fmt.Sprintf("group_leader->pid=%d but host tgid=%d",
+			res.LeaderPid, res.HostTgid))
 	}
 	// 注意：不拿 /proc/self/comm 做断言——命中 syscall 的线程未必是主线程。
 	// task->comm 与 helper comm 同源同线程，那个比较才有意义。
@@ -128,8 +135,8 @@ func LayoutSelfTest() (string, error) {
 		return "", fmt.Errorf("struct layout does not match this kernel:\n  %s", strings.Join(bad, "\n  "))
 	}
 
-	return fmt.Sprintf("layout check ok: comm=%q pid/tgid=%d/%d mm=ok pidnr=%d proc_comm=%q (kernel %s)",
-		taskComm, res.TaskPid, res.TaskTgid, res.ThreadPidNr, procComm, KernelRelease()), nil
+	return fmt.Sprintf("layout check ok: comm=%q pid/tgid=%d/%d mm=ok tp_nr=%d leader=%d proc_comm=%q (kernel %s)",
+		taskComm, res.TaskPid, res.TaskTgid, res.ThreadPidNr, res.LeaderPid, procComm, KernelRelease()), nil
 }
 
 var kernelRelease string

@@ -23,6 +23,7 @@ struct selftest_result {
     u32 matched;
     u32 pid_level;
     s32 thread_pid_nr;
+    s32 leader_pid;
     char task_comm[16];
     char helper_comm[16];
 };
@@ -84,6 +85,15 @@ int selftest_sys_enter(struct bpf_raw_tracepoint_args *ctx)
         bpf_probe_read(&nr, sizeof(nr), &pidp->numbers[0].nr);
         r->pid_level = lvl;
         r->thread_pid_nr = nr;
+    }
+
+    /* group_leader is what tgid resolution walks: leader->pid == process pid */
+    struct task_struct *gl = NULL;
+    bpf_probe_read(&gl, sizeof(gl), &task->group_leader);
+    if (gl) {
+        s32 gpid = 0;
+        bpf_probe_read(&gpid, sizeof(gpid), &gl->pid);
+        r->leader_pid = gpid;
     }
 
     /* Offset-independent reference values. */
