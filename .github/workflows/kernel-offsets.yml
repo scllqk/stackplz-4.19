@@ -66,6 +66,16 @@ jobs:
             echo "using tools/kernel_offsets/device.config"
             mkdir -p "$OUT"
             cp "$GITHUB_WORKSPACE/tools/kernel_offsets/device.config" "$OUT/.config"
+            # 真机配置里完全没有 KSU 符号（root 走 APatch/KernelPatch），
+            # 而本树 Kconfig 里 KSU 默认 y，olddefconfig 会把它重新打开并
+            # 给 task_struct 加字段。显式写死 not set 才和真机一致。
+            for sym in KSU KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT \
+                       KSU_SUSFS_SUS_KSTAT KSU_SUSFS_SPOOF_UNAME KSU_SUSFS_ENABLE_LOG \
+                       KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+                       KSU_SUSFS_OPEN_REDIRECT KSU_SUSFS_SUS_MAP KSU_MULTI_MANAGER_SUPPORT \
+                       KSU_TRACEPOINT_HOOK KSU_MANUAL_HOOK; do
+              echo "# CONFIG_${sym} is not set" >> "$OUT/.config"
+            done
           else
             make -s "${MK[@]}" "${{ inputs.defconfig || 'vendor/kona-perf_defconfig' }}"
             ./scripts/config --file "$OUT/.config" --set-str LOCALVERSION "-mystic-offsets"
