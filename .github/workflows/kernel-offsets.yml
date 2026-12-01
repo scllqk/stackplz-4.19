@@ -51,30 +51,39 @@ jobs:
           PY
           cat "$GITHUB_WORKSPACE/oplus_env.sh" | wc -l
 
-      - name: Configure kernel (mirrors build-oos16.sh)
+      - name: Configure kernel (device config wins)
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/oplus_env.sh"
           cd kern
           OUT="$GITHUB_WORKSPACE/kout"
           MK=(O="$OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-)
-          make -s "${MK[@]}" "${{ inputs.defconfig || 'vendor/kona-perf_defconfig' }}"
-          ./scripts/config --file "$OUT/.config" --set-str LOCALVERSION "-mystic-offsets"
-          ./scripts/config --file "$OUT/.config" --disable LOCALVERSION_AUTO
-          ./scripts/config --file "$OUT/.config" --disable MODULE_SIG_FORCE
-          ./scripts/config --file "$OUT/.config" --disable MODVERSIONS
-          ./scripts/config --file "$OUT/.config" --enable MODULE_FORCE_LOAD
-          ./scripts/config --file "$OUT/.config" --enable KSU
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_PATH
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_MOUNT
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_KSTAT
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SPOOF_UNAME
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_OPEN_REDIRECT
-          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_MAP
+          if [ -f "$GITHUB_WORKSPACE/tools/kernel_offsets/device.config" ]; then
+            # 真机 /proc/config.gz 原样使用：结构体布局只认运行内核的真实配置，
+            # 不要用 defconfig + 猜测的脚本改动去近似（KSU/SUSFS 之类开关会
+            # 给 task_struct 加字段，整套偏移直接漂移）。
+            echo "using tools/kernel_offsets/device.config"
+            mkdir -p "$OUT"
+            cp "$GITHUB_WORKSPACE/tools/kernel_offsets/device.config" "$OUT/.config"
+          else
+            make -s "${MK[@]}" "${{ inputs.defconfig || 'vendor/kona-perf_defconfig' }}"
+            ./scripts/config --file "$OUT/.config" --set-str LOCALVERSION "-mystic-offsets"
+            ./scripts/config --file "$OUT/.config" --disable LOCALVERSION_AUTO
+            ./scripts/config --file "$OUT/.config" --disable MODULE_SIG_FORCE
+            ./scripts/config --file "$OUT/.config" --disable MODVERSIONS
+            ./scripts/config --file "$OUT/.config" --enable MODULE_FORCE_LOAD
+            ./scripts/config --file "$OUT/.config" --enable KSU
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_PATH
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_MOUNT
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_KSTAT
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SPOOF_UNAME
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_OPEN_REDIRECT
+            ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_MAP
+          fi
           make -s "${MK[@]}" olddefconfig
-          grep -E "CONFIG_(BPF_SYSCALL|BPF_JIT|BPF_EVENTS|KPROBES|UPROBE_EVENTS|KPROBE_EVENTS|PERF_EVENTS|SCHED_WALT|PSI|MEMCG|THREAD_INFO_IN_TASK|DEBUG_INFO_BTF|RANDSTRUCT)=" "$OUT/.config" | sort
+          grep -E "CONFIG_(BPF_SYSCALL|BPF_JIT|BPF_EVENTS|KPROBES|UPROBE_EVENTS|KPROBE_EVENTS|PERF_EVENTS|SCHED_WALT|PSI|MEMCG|THREAD_INFO_IN_TASK|DEBUG_INFO_BTF|RANDSTRUCT|KSU)=" "$OUT/.config" | sort
 
       - name: Build offset probe object
         run: |
