@@ -432,8 +432,14 @@ func runFunc(command *cobra.Command, args []string) {
     }
     mconfig.SyscallMode = gconfig.SyscallMode
     mconfig.ProbeOnly = gconfig.ProbeOnly
+    // 逐级隔离：1=只过滤 2=解析但不提交 3(或 --probe-only)=只计数
+    switch gconfig.ProbeLevel {
+    case 1:
+        mconfig.SysCallConf.TraceMode = config.TRACE_FILTER_ONLY
+    case 2:
+        mconfig.SysCallConf.TraceMode = config.TRACE_NO_SUBMIT
+    }
     if gconfig.ProbeOnly {
-        // 只计数模式：BPF 侧看到 TRACE_NONE 会立刻返回，不解析参数也不发事件
         mconfig.SysCallConf.TraceMode = config.TRACE_NONE
     }
 
@@ -712,6 +718,7 @@ func init() {
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Debug, "debug", "d", false, "enable debug logging")
     rootCmd.PersistentFlags().BoolVarP(&gconfig.Quiet, "quiet", "q", false, "wont logging to terminal when used")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Proc, "proc", false, "track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels")
+    rootCmd.PersistentFlags().IntVar(&gconfig.ProbeLevel, "probe-level", 0, "bisect level: 1=filter only, 2=parse args but no submit")
     rootCmd.PersistentFlags().BoolVar(&gconfig.ProbeOnly, "probe-only", false, "attach BPF but only count calls (no parsing, no events); for isolating kernel stability")
     rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "kprobe", "how to hook syscalls: kprobe (per-syscall) or raw (raw_tracepoint, for kernels where kprobe ctx is broken)")
     rootCmd.PersistentFlags().BoolVar(&gconfig.Color, "color", false, "enable color for log file")

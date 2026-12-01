@@ -21,6 +21,10 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     u64 syscallno = READ_KERN(sys_regs->syscallno);
     u32 sysno = (u32)syscallno;
 
+    u32 probe_key = 0;
+    common_filter_t *probe_cf = bpf_map_lookup_elem(&common_filter, &probe_key);
+    if (probe_cf && probe_cf->trace_mode == TRACE_FILTER_ONLY) return 0;
+
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束
     point_args_t *point_args = bpf_map_lookup_elem(&sysenter_point_args, &sysno);
     if (unlikely(point_args == NULL)) {
@@ -107,6 +111,10 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
 
     if (p->event->context.argnum == 0) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_ARGFAIL);
+    }
+    if (filter->trace_mode == TRACE_NO_SUBMIT) {
+        mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
+        return 0;
     }
     mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(p, SYSCALL_ENTER);

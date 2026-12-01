@@ -43,6 +43,9 @@
 #define TRACE_ALL 1
 /* 只计数、不做任何解析/提交：用于判断"挂 BPF 到 syscall 路径"本身是否会让内核挂死 */
 #define TRACE_NONE 9
+/* 逐级隔离：只做过滤（不解析参数） / 解析参数但不提交事件 */
+#define TRACE_FILTER_ONLY 10
+#define TRACE_NO_SUBMIT 11
 
 enum buf_idx_e
 {
