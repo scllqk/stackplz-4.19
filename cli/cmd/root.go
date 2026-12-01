@@ -33,6 +33,19 @@ import (
 
 var Logger *log.Logger
 
+// syncWriter 每次写入后 fsync，保证硬掉电/挂死时日志仍在磁盘上。
+type syncWriter struct {
+    f *os.File
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+    n, err := w.f.Write(p)
+    if err == nil {
+        _ = w.f.Sync()
+    }
+    return n, err
+}
+
 func NewLogger(log_path string) *log.Logger {
     if Logger != nil {
         return Logger
@@ -51,12 +64,15 @@ func NewLogger(log_path string) *log.Logger {
             Logger.Fatal(err)
             os.Exit(1)
         }
+        // 每次写完立刻落盘：设备硬挂死时缓冲数据会连同目录项一起丢失，
+        // 现场就再也拿不回来了（ext4 延迟分配）。诊断优先于性能。
+        sw := &syncWriter{f: f}
         if gconfig.Quiet {
             // 直接设置 则不会输出到终端
-            Logger.SetOutput(f)
+            Logger.SetOutput(sw)
         } else {
             // 这样可以同时输出到终端
-            mw := io.MultiWriter(os.Stdout, f)
+            mw := io.MultiWriter(os.Stdout, sw)
             Logger.SetOutput(mw)
         }
     }
