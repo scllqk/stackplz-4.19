@@ -52,4 +52,9 @@ BPF_HASH(sysenter_point_args, u32, point_args_t, 512);
 BPF_HASH(sysexit_point_args, u32, point_args_t, 512);
 BPF_ARRAY(base_config, config_entry_t, 1);
 
+// 运行期布局表：偏移由用户态下发，BPF 侧查表读取（4.19 无 BTF 的方案）
+BPF_ARRAY(layout_map, struct mystic_offsets, 1);
+// 事件计数：区分"程序没挂上"和"被过滤器拒了"
+BPF_ARRAY(stats_map, struct mystic_stats, 1);
+
 #endif /* __MAPS_H__ */
