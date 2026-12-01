@@ -53,6 +53,7 @@ jobs:
         run: |
           export PATH="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           make clean >/dev/null 2>&1 || true
+          mkdir -p user/assets
           make MYSTIC=1 ebpf_stack ebpf_syscall ebpf_perf_mmap
           ls -l user/assets/*.o
 
