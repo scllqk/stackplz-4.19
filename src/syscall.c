@@ -31,6 +31,13 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     {
         struct mystic_stats *dbg = bpf_map_lookup_elem(&stats_map, &probe_key);
         if (dbg) dbg->last_nr = sysno;
+        /* 诊断：显式读一次 syscallno，把返回码和读到的值都记下来 */
+        s32 cn = 0;
+        long rrc = bpf_probe_read_kernel(&cn, sizeof(cn), &sys_regs->syscallno);
+        if (dbg) {
+            dbg->last_ksy = (u64)rrc;      /* 打印为 ksy= */
+            dbg->last_nr8 = (u64)(u32)cn;  /* 打印为 x8=  */
+        }
         if (sysno == 56) mystic_stat_inc(MYSTIC_STAT_ENTER_OPENAT);
     }
 
@@ -267,6 +274,15 @@ int raw_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     }
 
     struct pt_regs *sys_regs = (struct pt_regs *)(ctx->args[0]);
+    {
+        /* 诊断：记录 args[0] 指针与 args[1]（tracepoint 的 id=调用号） */
+        u32 fk = 0;
+        struct mystic_stats *d = bpf_map_lookup_elem(&stats_map, &fk);
+        if (d) {
+            d->last_p0 = (u64)(unsigned long)sys_regs;
+            d->last_p1 = (u64)ctx->args[1];
+        }
+    }
     if (unlikely(sys_regs == NULL)) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_INIT_FAIL);
         return 0;
