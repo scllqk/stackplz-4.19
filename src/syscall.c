@@ -92,43 +92,24 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     dbg_stage(3);
 
     // event->context 已经有进程的信息了
-    // 临时：把 save_to_submit_buf 就地展开并逐行打点，定位内核挂死的确切语句
-    {
-        dbg_stage(50);
-        if (!(p->event->buf_off > ARGS_BUF_SIZE - 1)) {
-            dbg_stage(51);
-            p->event->args[p->event->buf_off] = 0;
-            dbg_stage(52);
-            if (!(p->event->buf_off > ARGS_BUF_SIZE - (MAX_ELEMENT_SIZE + 1))) {
-                dbg_stage(53);
-                if (bpf_probe_read(&(p->event->args[p->event->buf_off + 1]), sizeof(u32), (void *)&sysno) == 0) {
-                    dbg_stage(54);
-                    p->event->buf_off += sizeof(u32) + 1;
-                    p->event->context.argnum++;
-                } else {
-                    dbg_stage(55);
-                }
-            }
-        }
-        dbg_stage(56);
-    }
+    save_to_submit_buf(p->event, (void *)&sysno, sizeof(u32), 0);
     dbg_stage(4);
 
     // 先获取 lr sp pc 并发送 这样可以尽早计算调用来源情况
     u64 lr = 0;
     if (filter->is_32bit) {
-        bpf_probe_read(&lr, sizeof(lr), &sys_regs->regs[14]);
+        bpf_probe_read_kernel(&lr, sizeof(lr), &sys_regs->regs[14]);
         save_to_submit_buf(p->event, (void *)&lr, sizeof(u64), 1);
     } else {
-        bpf_probe_read(&lr, sizeof(lr), &sys_regs->regs[30]);
+        bpf_probe_read_kernel(&lr, sizeof(lr), &sys_regs->regs[30]);
         save_to_submit_buf(p->event, (void *)&lr, sizeof(u64), 1);
     }
     dbg_stage(5);
     u64 sp = 0;
-    bpf_probe_read(&sp, sizeof(sp), &sys_regs->sp);
+    bpf_probe_read_kernel(&sp, sizeof(sp), &sys_regs->sp);
     save_to_submit_buf(p->event, (void *)&sp, sizeof(u64), 2);
     u64 pc = 0;
-    bpf_probe_read(&pc, sizeof(pc), &sys_regs->pc);
+    bpf_probe_read_kernel(&pc, sizeof(pc), &sys_regs->pc);
     save_to_submit_buf(p->event, (void *)&pc, sizeof(u64), 3);
 
     dbg_stage(6);

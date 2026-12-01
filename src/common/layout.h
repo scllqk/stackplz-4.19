@@ -31,7 +31,7 @@ static __always_inline void mystic_stat_inc(u32 slot)
 static __always_inline u32 kread_u32(u64 base, u32 off)
 {
     u32 v = 0;
-    bpf_probe_read(&v, sizeof(v), (void *)(base + off));
+    bpf_probe_read_kernel(&v, sizeof(v), (void *)(base + off));
     return v;
 }
 
@@ -43,7 +43,7 @@ static __always_inline s32 kread_s32(u64 base, u32 off)
 static __always_inline u64 kread_u64(u64 base, u32 off)
 {
     u64 v = 0;
-    bpf_probe_read(&v, sizeof(v), (void *)(base + off));
+    bpf_probe_read_kernel(&v, sizeof(v), (void *)(base + off));
     return v;
 }
 

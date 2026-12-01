@@ -34,7 +34,7 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），
     // 必须走内核读；用 helper 112 读内核地址会把 probe_user_read 的
     // set_fs(USER_DS)+access_ok 路径踩坏，实测整机静默挂死。
-    if (bpf_probe_read(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
+    if (bpf_probe_read_kernel(&(event->args[event->buf_off + 1]), size, ptr) == 0) {
         // We update buf_off only if all writes were successful
         event->buf_off += size + 1;
         event->context.argnum++;
@@ -61,7 +61,7 @@ static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size
         return 0;
 
     // Save size to buffer
-    if (bpf_probe_read(&(event->args[event->buf_off + 1]), sizeof(int), &size) != 0) {
+    if (bpf_probe_read_kernel(&(event->args[event->buf_off + 1]), sizeof(int), &size) != 0) {
         return 0;
     }
 
@@ -70,7 +70,8 @@ static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size
 
     // Read bytes into buffer
     if (size > 0) {
-        if (bpf_probe_read(&(event->args[event->buf_off + 1 + sizeof(int)]),
+        // ptr 是目标进程的用户缓冲区，必须走 helper 112
+        if (bpf_probe_read_user(&(event->args[event->buf_off + 1 + sizeof(int)]),
                         size & (MAX_BYTES_ARR_SIZE - 1),
                         ptr) == 0) {
             // We update buf_off only if all writes were successful
@@ -109,7 +110,7 @@ static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user
 #pragma unroll
     for (int i = 0; i < MAX_STR_ARR_ELEM; i++) {
         const char *argp = NULL;
-        bpf_probe_read(&argp, sizeof(argp), &ptr[i]);
+        bpf_probe_read_kernel(&argp, sizeof(argp), &ptr[i]);
         if (!argp)
             goto out;
 
@@ -141,7 +142,7 @@ static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user
 
     // Read into buffer
     int sz =
-        bpf_probe_read_str(&(event->args[event->buf_off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
+        bpf_probe_read_kernel_str(&(event->args[event->buf_off + sizeof(int)]), MAX_STRING_SIZE, ellipsis);
     if (sz > 0) {
         if (event->buf_off > ARGS_BUF_SIZE - sizeof(int))
             // Satisfy validator
