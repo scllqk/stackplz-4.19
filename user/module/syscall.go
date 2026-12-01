@@ -528,7 +528,7 @@ func (this *MSyscall) watchStats() {
         return
     }
     type stats struct {
-        C         [16]uint64
+        C         [20]uint64
         LastUid   uint64
         LastPid   uint64
         LastTid   uint64
