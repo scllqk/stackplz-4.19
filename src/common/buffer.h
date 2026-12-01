@@ -44,7 +44,7 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
     return 0;
 }
 
-static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... bytes ... ]
 
@@ -92,7 +92,7 @@ static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size
 #define MAX_STR_ARR_ELEM      128
 #define __user
 
-static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index) {
+static __always_inline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index) {
     // Data saved to submit buf: [index][string count][str1 size][str1][str2 size][str2]...
 
     u8 elem_num = 0;
@@ -162,7 +162,7 @@ out:
 }
 
 
-static __noinline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
+static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... string ... ]
 
@@ -198,7 +198,7 @@ static __noinline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
 }
 
 
-static __noinline int events_perf_submit(program_data_t *p, u32 id)
+static __always_inline int events_perf_submit(program_data_t *p, u32 id)
 {
     p->event->context.eventid = id;
 
@@ -222,7 +222,7 @@ static __always_inline str_buf_t *make_str_buf() {
     return bpf_map_lookup_elem(&str_buf_map, &id);
 }
 
-static __noinline u32 strcmp_by_map(op_ctx_t* op_ctx, arg_filter_t *filter) {
+static __always_inline u32 strcmp_by_map(op_ctx_t* op_ctx, arg_filter_t *filter) {
     str_buf_t* str_value = make_str_buf();
     if (unlikely(str_value == NULL)) return 0;
     __builtin_memset(str_value->str_val, 0, sizeof(str_value->str_val));
