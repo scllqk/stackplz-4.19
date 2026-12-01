@@ -112,16 +112,15 @@ func LayoutSelfTest() (string, error) {
 	if res.MmNonzero != 1 {
 		bad = append(bad, "task->mm reads as NULL for a user process")
 	}
-	if procComm != "" && helperComm != procComm {
-		bad = append(bad, fmt.Sprintf("helper comm=%q but /proc/self/comm=%q", helperComm, procComm))
-	}
+	// 注意：不拿 /proc/self/comm 做断言——命中 syscall 的线程未必是主线程。
+	// task->comm 与 helper comm 同源同线程，那个比较才有意义。
 
 	if len(bad) > 0 {
 		return "", fmt.Errorf("struct layout does not match this kernel:\n  %s", strings.Join(bad, "\n  "))
 	}
 
-	return fmt.Sprintf("layout check ok: comm=%q pid/tgid=%d/%d mm=ok (kernel %s)",
-		taskComm, res.TaskPid, res.TaskTgid, KernelRelease()), nil
+	return fmt.Sprintf("layout check ok: comm=%q pid/tgid=%d/%d mm=ok proc_comm=%q (kernel %s)",
+		taskComm, res.TaskPid, res.TaskTgid, procComm, KernelRelease()), nil
 }
 
 var kernelRelease string
