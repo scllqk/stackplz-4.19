@@ -113,6 +113,13 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
         if err != nil {
             logger.Fatalf("CheckKernelConfig failed, error:%v", err)
         }
+        // 静态偏移必须和运行内核一致。不一致时读到的 pid/comm 全是垃圾，
+        // 继续跑只会浪费时间和产生误导性结果，所以直接拒绝启动。
+        if msg, serr := util.LayoutSelfTest(); serr != nil {
+            logger.Fatalf("layout self-test failed, refusing to run: %v", serr)
+        } else {
+            logger.Printf("%s", msg)
+        }
     }
     if gconfig.Btf {
         mconfig.ExternalBTF = ""
@@ -498,9 +505,23 @@ func findBTFAssets() string {
         fmt.Println("Error:", err)
         os.Exit(1)
     }
+    release := util.B2S(utsname.Release[:])
+
+    // 4.x 内核（本 fork 的目标）一律走 mystic_layout.h 的静态偏移，
+    // 没有可用的外部 BTF。挑 p4_min.btf（5.10 Pixel 的布局）只会让加载失败。
+    if strings.HasPrefix(release, "4.") {
+        Logger.Printf("findBTFAssets: kernel %s is 4.x, static offsets in use, external BTF disabled", release)
+        return ""
+    }
+
     btf_file := "p4_min.btf"
-    if strings.Contains(util.B2S(utsname.Release[:]), "rockchip") {
+    if strings.Contains(release, "rockchip") {
         btf_file = "rock5b-5.10-arm64_min.btf"
+    }
+    // 资产不存在时同样回退为空，别让"找不到文件"变成启动失败
+    if _, aerr := assets.Asset("user/assets/" + btf_file); aerr != nil {
+        Logger.Printf("findBTFAssets: asset %s missing, external BTF disabled", btf_file)
+        return ""
     }
     Logger.Printf("findBTFAssets btf_file=%s", btf_file)
     return btf_file

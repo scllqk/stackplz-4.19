@@ -1,0 +1,140 @@
+package util
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"golang.org/x/sys/unix"
+
+	"stackplz/assets"
+)
+
+// 与 src/selftest.c 中的 struct selftest_result 一一对应
+type selftestResult struct {
+	HostTgid   uint32
+	HostTid    uint32
+	TaskPid    int32
+	TaskTgid   int32
+	MmNonzero  uint32
+	Matched    uint32
+	TaskComm   [16]byte
+	HelperComm [16]byte
+}
+
+func cstr(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		return string(b[:i])
+	}
+	return string(b)
+}
+
+// LayoutSelfTest 在运行中的内核上验证 mystic_layout.h 里的静态偏移。
+// 思路：task_struct 里读出来的值，必须和与偏移无关的 helper 返回值一致。
+// 不一致说明偏移与当前内核不符，继续跑只会得到垃圾数据，必须直接拒绝启动。
+func LayoutSelfTest() (string, error) {
+	obj, err := assets.Asset("user/assets/selftest.o")
+	if err != nil {
+		return "", fmt.Errorf("selftest asset missing: %v", err)
+	}
+
+	_ = unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY})
+
+	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(obj))
+	if err != nil {
+		return "", fmt.Errorf("selftest: load spec failed: %v", err)
+	}
+	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
+		Programs: ebpf.ProgramOptions{LogSize: 1 << 16},
+	})
+	if err != nil {
+		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+			return "", fmt.Errorf("selftest: bpf() denied by the kernel (SELinux?). "+
+				"run as root, or allow bpf for this domain instead of global permissive: %v", err)
+		}
+		return "", fmt.Errorf("selftest: load programs failed: %v", err)
+	}
+	defer coll.Close()
+
+	pid := uint32(os.Getpid())
+	if err := coll.Maps["selftest_target"].Put(uint32(0), &pid); err != nil {
+		return "", fmt.Errorf("selftest: set target pid failed: %v", err)
+	}
+
+	prog, ok := coll.Programs["selftest_sys_enter"]
+	if !ok {
+		return "", fmt.Errorf("selftest: program selftest_sys_enter not found")
+	}
+	l, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "sys_enter", Program: prog})
+	if err != nil {
+		return "", fmt.Errorf("selftest: attach raw_tracepoint/sys_enter failed: %v", err)
+	}
+	defer l.Close()
+
+	var res selftestResult
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		// 触发本进程的系统调用
+		_ = os.Getpid()
+		time.Sleep(10 * time.Millisecond)
+		if err := coll.Maps["selftest_map"].Lookup(uint32(0), &res); err != nil {
+			continue
+		}
+		if res.Matched == 1 {
+			break
+		}
+	}
+	if res.Matched != 1 {
+		return "", fmt.Errorf("selftest: no sample captured (raw tracepoint not firing?)")
+	}
+
+	taskComm, helperComm := cstr(res.TaskComm[:]), cstr(res.HelperComm[:])
+	procComm := ""
+	if b, err := os.ReadFile("/proc/self/comm"); err == nil {
+		procComm = strings.TrimSpace(string(b))
+	}
+
+	var bad []string
+	if taskComm != helperComm {
+		bad = append(bad, fmt.Sprintf("task->comm=%q but helper comm=%q", taskComm, helperComm))
+	}
+	if res.TaskTgid != int32(res.HostTgid) {
+		bad = append(bad, fmt.Sprintf("task->tgid=%d but host tgid=%d", res.TaskTgid, res.HostTgid))
+	}
+	if res.TaskPid != int32(res.HostTid) {
+		bad = append(bad, fmt.Sprintf("task->pid=%d but host tid=%d", res.TaskPid, res.HostTid))
+	}
+	if res.MmNonzero != 1 {
+		bad = append(bad, "task->mm reads as NULL for a user process")
+	}
+	if procComm != "" && helperComm != procComm {
+		bad = append(bad, fmt.Sprintf("helper comm=%q but /proc/self/comm=%q", helperComm, procComm))
+	}
+
+	if len(bad) > 0 {
+		return "", fmt.Errorf("struct layout does not match this kernel:\n  %s", strings.Join(bad, "\n  "))
+	}
+
+	return fmt.Sprintf("layout check ok: comm=%q pid/tgid=%d/%d mm=ok (kernel %s)",
+		taskComm, res.TaskPid, res.TaskTgid, KernelRelease()), nil
+}
+
+var kernelRelease string
+
+// KernelRelease 返回 uname -r 的结果（缓存）。
+func KernelRelease() string {
+	if kernelRelease != "" {
+		return kernelRelease
+	}
+	ui, err := getOSUnamer()
+	if err != nil {
+		return "unknown"
+	}
+	kernelRelease = ui.Release
+	return kernelRelease
+}

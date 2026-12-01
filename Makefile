@@ -32,7 +32,7 @@ BPF_DEFS := $(K419DEFS)
 endif
 
 .PHONY: all
-all: ebpf_stack ebpf_syscall ebpf_perf_mmap genbtf assets build
+all: ebpf_stack ebpf_syscall ebpf_perf_mmap ebpf_selftest genbtf assets build
 	@echo $(shell date)
 
 
@@ -95,6 +95,23 @@ ebpf_perf_mmap:
 	-g \
 	-o user/assets/perf_mmap.o \
 	src/perf_mmap.c
+
+.PHONY: ebpf_selftest
+ebpf_selftest:
+	clang \
+	-D__TARGET_ARCH_$(LINUX_ARCH) \
+	$(BPF_DEFS) \
+	--target=bpf \
+	-c \
+	-nostdlibinc \
+	-no-canonical-prefixes \
+	-O2 \
+	$(DEBUG_PRINT)	\
+	-I       libbpf/src \
+	-I       src \
+	-g \
+	-o user/assets/selftest.o \
+	src/selftest.c
 
 .PHONY: genbtf
 genbtf:
