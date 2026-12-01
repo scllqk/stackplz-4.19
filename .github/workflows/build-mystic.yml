@@ -5,17 +5,15 @@ name: build-mystic
 # Everything runs on GitHub-hosted runners.
 on:
   workflow_dispatch:
-  # push trigger stays off until src/mystic_layout.h is committed by the
-  # kernel-offsets pipeline (otherwise the first run has no layout to build).
-  # push:
-  #   branches: [main]
-  #   paths:
-  #     - "src/**"
-  #     - "user/**"
-  #     - "preload_libs/**"
-  #     - "Makefile"
-  #     - "go.mod"
-  #     - ".github/workflows/build-mystic.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "user/**"
+      - "preload_libs/**"
+      - "Makefile"
+      - "go.mod"
+      - ".github/workflows/build-mystic.yml"
 
 jobs:
   build:
@@ -74,5 +72,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: stackplz-mystic-arm64
-          path: bin/stackplz-mystic
+          path: |
+            bin/stackplz-mystic
+            user/assets/*.o
           retention-days: 30

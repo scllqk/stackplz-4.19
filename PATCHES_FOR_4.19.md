@@ -1,5 +1,8 @@
 # stackplz 4.19 (OnePlus 8T / kebab) 适配记录
 
+> Mystic Kernel 4.19.325（自定义内核）另见 [`docs/MYSTIC_4.19.325.md`](docs/MYSTIC_4.19.325.md)：
+> 偏移由内核树编译期算出（`make MYSTIC=1` + `src/mystic_layout.h`），不再手写 pad。
+
 目标：Linux/arm64 4.19.157-perf+，配置取自真机 `/proc/config.gz`。
 状态：**全功能验证通过**（syscall enter/exit、uprobe、32 ops、字符串解码）。
 
