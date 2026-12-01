@@ -11,12 +11,14 @@
 /* 调试打点：用 dbg_marks 计数限制总量，配合 tracing_on + trace_pipe 定位挂死点 */
 static __always_inline void dbg_stage(u32 n)
 {
-    u32 k = 0;
-    u64 *c = bpf_map_lookup_elem(&dbg_marks, &k);
-    if (c == NULL) return;
-    if (*c >= DBG_CAP) return;
-    *c += 1;
-    bpf_printk("STAGE %d", n);
+    /* 只写 stats_map：工具每秒把增量刷进日志和 /dev/kmsg，
+       硬挂死时 dmesg 已经流到本机，比 ftrace 尾部丢失可靠得多 */
+    u32 key = 0;
+    struct mystic_stats *s = bpf_map_lookup_elem(&stats_map, &key);
+    if (s == NULL)
+        return;
+    s->c[MYSTIC_STAT_STAGE] = n;
+    s->c[MYSTIC_STAT_STAGE_SEQ] += 1;
 }
 
 /* 阻止 clang 把 "map_value + 变量偏移" 的指针计算提到判界之前。

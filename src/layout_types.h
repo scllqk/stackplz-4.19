@@ -32,7 +32,7 @@ struct mystic_offsets {
  * 事件计数。syscall 程序在每个提前 return 的分支上加一，用来区分
  * "程序没挂上" 和 "程序挂了但被过滤掉了" —— 这两种在日志里表现一样。
  */
-#define MYSTIC_STAT_SLOTS 22
+#define MYSTIC_STAT_SLOTS 24
 
 struct mystic_stats {
     u64 c[MYSTIC_STAT_SLOTS];
@@ -72,5 +72,7 @@ struct mystic_stats {
 #define MYSTIC_STAT_ENTER_ARGFAIL   19  /* read_args 之后 argnum 为 0 */
 #define MYSTIC_STAT_ENTER_OPENAT    20  /* 到达程序且 sysno==56 */
 #define MYSTIC_STAT_ENTER_POINT_HIT 21  /* point_args 命中 */
+#define MYSTIC_STAT_STAGE            22  /* 最后到达的解析阶段（值，不是计数） */
+#define MYSTIC_STAT_STAGE_SEQ        23  /* 阶段推进次数，用来判断是否前进 */
 
 #endif /* __MYSTIC_LAYOUT_TYPES_H__ */

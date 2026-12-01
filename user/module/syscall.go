@@ -547,6 +547,7 @@ var statNames = []string{
     "exit_run", "exit_submitted", "selftest_run",
     "rej_self", "pass_tid", "pass_pid", "pass_uid", "rej_final",
     "no_opctx", "skip_flag", "save_fail", "argfail", "openat_seen", "point_hit",
+    "stage_val", "stage_seq",
 }
 
 // watchStats 周期性把 stats_map 的增量写进日志。
@@ -557,7 +558,7 @@ func (this *MSyscall) watchStats() {
         return
     }
     type stats struct {
-        C         [22]uint64
+        C         [24]uint64
         LastUid   uint64
         LastPid   uint64
         LastTid   uint64
@@ -568,7 +569,7 @@ func (this *MSyscall) watchStats() {
         LastKsy   uint64
         LastComm  uint64
     }
-    tick := time.NewTicker(time.Second)
+    tick := time.NewTicker(250 * time.Millisecond)
     defer tick.Stop()
     var prev stats
     for {
@@ -587,12 +588,13 @@ func (this *MSyscall) watchStats() {
             if this.mconf != nil && this.mconf.Debug {
                 parts := make([]string, 0, len(statNames))
                 for i, n := range statNames {
-                    if i < len(s.C) && s.C[i] != 0 {
+                    if i < 22 && i < len(s.C) && s.C[i] != 0 {
                         parts = append(parts, fmt.Sprintf("%s=%d", n, s.C[i]))
                     }
                 }
                 if len(parts) > 0 {
                     line := strings.Join(parts, " ")
+                    line += fmt.Sprintf(" stage=%d seq=%d", s.C[22], s.C[23])
                     this.logger.Printf("stats: %s", line)
                     // 同步进内核日志：硬挂死时磁盘日志可能丢，dmesg 已经被
                     // 另一侧实时读走，死亡瞬间的计数就是现场。
