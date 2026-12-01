@@ -25,12 +25,19 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     common_filter_t *probe_cf = bpf_map_lookup_elem(&common_filter, &probe_key);
     if (probe_cf && probe_cf->trace_mode == TRACE_FILTER_ONLY) return 0;
 
+    {
+        struct mystic_stats *dbg = bpf_map_lookup_elem(&stats_map, &probe_key);
+        if (dbg) dbg->last_nr = sysno;
+        if (sysno == 56) mystic_stat_inc(MYSTIC_STAT_ENTER_OPENAT);
+    }
+
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束
     point_args_t *point_args = bpf_map_lookup_elem(&sysenter_point_args, &sysno);
     if (unlikely(point_args == NULL)) {
         mystic_stat_inc(MYSTIC_STAT_ENTER_NO_POINT);
         return 0;
     }
+    mystic_stat_inc(MYSTIC_STAT_ENTER_POINT_HIT);
 
     u32 filter_key = 0;
     common_filter_t *filter = bpf_map_lookup_elem(&common_filter, &filter_key);

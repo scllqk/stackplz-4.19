@@ -527,7 +527,7 @@ var statNames = []string{
     "enter_no_conf", "enter_not_listed", "enter_blacklist", "enter_submitted",
     "exit_run", "exit_submitted", "selftest_run",
     "rej_self", "pass_tid", "pass_pid", "pass_uid", "rej_final",
-    "no_opctx", "skip_flag", "save_fail", "argfail",
+    "no_opctx", "skip_flag", "save_fail", "argfail", "openat_seen", "point_hit",
 }
 
 // watchStats 周期性把 stats_map 的增量写进日志。
@@ -538,7 +538,7 @@ func (this *MSyscall) watchStats() {
         return
     }
     type stats struct {
-        C         [20]uint64
+        C         [22]uint64
         LastUid   uint64
         LastPid   uint64
         LastTid   uint64
