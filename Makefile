@@ -20,6 +20,17 @@ K419DEFS := -DBPF_NO_PRESERVE_ACCESS_INDEX \
 	-DCONFIG_SCHED_WALT -DCONFIG_SMP -DCONFIG_STACKPROTECTOR \
 	-DCONFIG_TASKS_RCU -DCONFIG_THREAD_INFO_IN_TASK
 
+# Static-offset mode: struct layouts come from src/mystic_layout.h, generated
+# from the target kernel tree by tools/kernel_offsets/ (see kernel-offsets.yml).
+# No CONFIG_* / OPLUS_* switch has to be replicated here.
+MYSTIC_DEFS := -DBPF_NO_PRESERVE_ACCESS_INDEX -DMYSTIC_LAYOUT
+
+ifeq ($(MYSTIC),1)
+BPF_DEFS := $(MYSTIC_DEFS)
+else
+BPF_DEFS := $(K419DEFS)
+endif
+
 .PHONY: all
 all: ebpf_stack ebpf_syscall ebpf_perf_mmap genbtf assets build
 	@echo $(shell date)
@@ -37,7 +48,7 @@ ebpf_stack:
 	clang \
 	-D__TARGET_ARCH_$(LINUX_ARCH) \
 	-D__MODULE_STACK \
-	$(K419DEFS) \
+	$(BPF_DEFS) \
 	--target=bpf \
 	-c \
 	-nostdlibinc \
@@ -55,7 +66,7 @@ ebpf_syscall:
 	clang \
 	-D__TARGET_ARCH_$(LINUX_ARCH) \
 	-D__MODULE_SYSCALL \
-	$(K419DEFS) \
+	$(BPF_DEFS) \
 	--target=bpf \
 	-c \
 	-nostdlibinc \
@@ -72,7 +83,7 @@ ebpf_syscall:
 ebpf_perf_mmap:
 	clang \
 	-D__TARGET_ARCH_$(LINUX_ARCH) \
-	$(K419DEFS) \
+	$(BPF_DEFS) \
 	--target=bpf \
 	-c \
 	-nostdlibinc \

@@ -1,0 +1,77 @@
+name: build-mystic
+
+# Builds the stackplz arm64-android binary against src/mystic_layout.h
+# (static offsets derived from scllqk/Mystic-Kernel, see kernel-offsets.yml).
+# Everything runs on GitHub-hosted runners.
+on:
+  workflow_dispatch:
+  # push trigger stays off until src/mystic_layout.h is committed by the
+  # kernel-offsets pipeline (otherwise the first run has no layout to build).
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "src/**"
+  #     - "user/**"
+  #     - "preload_libs/**"
+  #     - "Makefile"
+  #     - "go.mod"
+  #     - ".github/workflows/build-mystic.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+
+      - name: Setup Android NDK r27c
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Fetch eBPF Go forks (go.mod replaces)
+        run: |
+          cd ..
+          git clone --depth 1 https://github.com/SeeFlowerX/ebpf
+          git clone --depth 1 https://github.com/SeeFlowerX/ebpfmanager
+          cd "${GITHUB_WORKSPACE}"
+          go mod edit -replace github.com/cilium/ebpf=../ebpf
+          go mod edit -replace github.com/ehids/ebpfmanager=../ebpfmanager
+
+      - name: Fetch libbpf headers
+        run: |
+          git clone --depth 1 https://android.googlesource.com/platform/external/libbpf
+
+      - name: Build BPF objects (4.19 static offsets)
+        run: |
+          export PATH="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          make clean >/dev/null 2>&1 || true
+          make MYSTIC=1 ebpf_stack ebpf_syscall ebpf_perf_mmap
+          ls -l user/assets/*.o
+
+      - name: Generate assets
+        run: make MYSTIC=1 assets
+
+      - name: Build stackplz (arm64 android)
+        run: |
+          export PATH="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          mkdir -p bin
+          GOARCH=arm64 GOOS=android CGO_ENABLED=1 CC=aarch64-linux-android29-clang \
+            go build -ldflags "-w -s -extldflags '-Wl,--hash-style=sysv'" \
+            -o bin/stackplz-mystic .
+          ls -l bin/
+          file bin/stackplz-mystic || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stackplz-mystic-arm64
+          path: bin/stackplz-mystic
+          retention-days: 30

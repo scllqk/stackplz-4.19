@@ -1,0 +1,105 @@
+name: kernel-offsets
+
+# Derives struct offsets for the target kernel from its own source tree.
+# Runs entirely on GitHub-hosted runners -- nothing is built locally.
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_repo:
+        description: "owner/repo of the kernel source"
+        default: "scllqk/Mystic-Kernel"
+      kernel_ref:
+        description: "branch/tag/commit"
+        default: "main"
+      defconfig:
+        description: "defconfig path under arch/arm64/configs"
+        default: "vendor/kona-perf_defconfig"
+  push:
+    branches: [main]
+    paths:
+      - "tools/kernel_offsets/**"
+      - ".github/workflows/kernel-offsets.yml"
+
+jobs:
+  offsets:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev python3
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth 1 --branch "${{ inputs.kernel_ref || 'main' }}" \
+            "https://github.com/${{ inputs.kernel_repo || 'scllqk/Mystic-Kernel' }}.git" kern
+
+      - name: Export OPLUS_* feature flags
+        run: |
+          cd kern
+          python3 - <<'PY' > "$GITHUB_WORKSPACE/oplus_env.sh"
+          import re
+          for line in open("oplus_native_features.mk"):
+              m = re.match(r"^(OPLUS_[A-Z0-9_]+)=(.*)$", line.rstrip("\n"))
+              if m:
+                  v = m.group(2).replace("'", "'\\''")
+                  print("export %s='%s'" % (m.group(1), v))
+          PY
+          cat "$GITHUB_WORKSPACE/oplus_env.sh" | wc -l
+
+      - name: Configure kernel (mirrors build-oos16.sh)
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/oplus_env.sh"
+          cd kern
+          OUT="$GITHUB_WORKSPACE/kout"
+          MK=(O="$OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-)
+          make -s "${MK[@]}" "${{ inputs.defconfig || 'vendor/kona-perf_defconfig' }}"
+          ./scripts/config --file "$OUT/.config" --set-str LOCALVERSION "-mystic-offsets"
+          ./scripts/config --file "$OUT/.config" --disable LOCALVERSION_AUTO
+          ./scripts/config --file "$OUT/.config" --disable MODULE_SIG_FORCE
+          ./scripts/config --file "$OUT/.config" --disable MODVERSIONS
+          ./scripts/config --file "$OUT/.config" --enable MODULE_FORCE_LOAD
+          ./scripts/config --file "$OUT/.config" --enable KSU
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_PATH
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_MOUNT
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_KSTAT
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SPOOF_UNAME
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_OPEN_REDIRECT
+          ./scripts/config --file "$OUT/.config" --enable KSU_SUSFS_SUS_MAP
+          make -s "${MK[@]}" olddefconfig
+          grep -E "CONFIG_(BPF_SYSCALL|BPF_JIT|BPF_EVENTS|KPROBES|UPROBE_EVENTS|KPROBE_EVENTS|PERF_EVENTS|SCHED_WALT|PSI|MEMCG|THREAD_INFO_IN_TASK|DEBUG_INFO_BTF|RANDSTRUCT)=" "$OUT/.config" | sort
+
+      - name: Build offset probe object
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/oplus_env.sh"
+          cd kern
+          OUT="$GITHUB_WORKSPACE/kout"
+          cp "$GITHUB_WORKSPACE/tools/kernel_offsets/mystic_offsets_probe.c" kernel/
+          echo 'obj-y += mystic_offsets_probe.o' >> kernel/Makefile
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O="$OUT" \
+            kernel/mystic_offsets_probe.o V=1
+
+      - name: Dump offsets
+        run: |
+          set -euo pipefail
+          python3 tools/kernel_offsets/dump_offsets.py \
+            kout/kernel/mystic_offsets_probe.o > offsets.json
+          cat offsets.json
+          cp kout/.config kernel.config
+
+      - name: Upload offsets
+        uses: actions/upload-artifact@v4
+        with:
+          name: mystic-offsets
+          path: |
+            offsets.json
+            kernel.config
+          retention-days: 30

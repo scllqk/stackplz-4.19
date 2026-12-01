@@ -537,6 +537,11 @@ union rcu_special {
  *
  * Layout must match 4.19 exactly for field offset correctness.
  * ============================================================ */
+#ifdef MYSTIC_LAYOUT
+/* Offsets generated from the target kernel tree (tools/kernel_offsets/).
+ * Uses explicit pads, so no CONFIG_* switch below has to match. */
+#include "mystic_layout.h"
+#else
 struct task_struct {
 #ifdef CONFIG_THREAD_INFO_IN_TASK
 	struct thread_info		thread_info;
@@ -738,6 +743,7 @@ struct task_struct {
 	 * uses bpf helper, NOT direct struct access. So its position
 	 * in the struct doesn't matter for BPF field access. */
 };
+#endif /* MYSTIC_LAYOUT */
 
 /* pid types defined above (before task_struct) */
 
@@ -746,6 +752,7 @@ struct task_struct {
  * ============================================================ */
 struct pid_namespace;
 
+#ifndef MYSTIC_LAYOUT
 struct upid {
 	int nr;
 	struct pid_namespace *ns;
@@ -759,6 +766,7 @@ struct pid {
 	char _pad[72];
 	struct upid numbers[1];
 };
+#endif /* MYSTIC_LAYOUT */
 
 /* ============================================================
  * struct pid_namespace (4.19)
