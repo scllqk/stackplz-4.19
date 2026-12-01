@@ -9,22 +9,35 @@
 #define DBG_CAP 64
 #endif
 /* 调试打点：用 dbg_marks 计数限制总量，配合 tracing_on + trace_pipe 定位挂死点 */
-/* 诊断闸：max_stage>0 时，超过该号的 stage 直接让所在函数返回 0。
- * 用法 STAGE(n) 只能出现在返回 int/u32 的函数里。 */
-static __always_inline int stage_blocked(u32 n)
+/* 诊断闸：max_stage>0 时，只允许每个事件的前 max_stage 次 STAGE 调用。
+ * 计数器是 per-CPU 的，sys_enter_body 入口清零。
+ * STAGE(n) 先记录再判断，所以 stats 里的 stage 值 = 被闸掉的那一处。 */
+static __always_inline void diag_reset(void)
 {
     u32 key = 0;
+    u64 *c = bpf_map_lookup_elem(&diag_step, &key);
+    if (c)
+        *c = 0;
+}
+
+static __always_inline int stage_gate(void)
+{
+    u32 key = 0;
+    u64 *c = bpf_map_lookup_elem(&diag_step, &key);
+    if (c == NULL)
+        return 0;
     common_filter_t *f = bpf_map_lookup_elem(&common_filter, &key);
     if (f == NULL)
         return 0;
-    if (f->max_stage != 0 && n > f->max_stage)
+    if (f->max_stage != 0 && *c >= (u64)f->max_stage)
         return 1;
+    *c += 1;
     return 0;
 }
 
 static __always_inline void dbg_stage(u32 n)
 {
-    /* 只写 stats_map：工具每秒把增量刷进日志和 /dev/kmsg，
+    /* 只写 stats_map：工具每 250ms 刷进日志和 /dev/kmsg，
        硬挂死时 dmesg 已经流到本机，比 ftrace 尾部丢失可靠得多 */
     u32 key = 0;
     struct mystic_stats *s = bpf_map_lookup_elem(&stats_map, &key);
@@ -35,8 +48,8 @@ static __always_inline void dbg_stage(u32 n)
 }
 
 #define STAGE(n) do {                        \
-    if (stage_blocked(n)) return 0;          \
     dbg_stage(n);                            \
+    if (stage_gate()) return 0;              \
 } while (0)
 
 /* 阻止 clang 把 "map_value + 变量偏移" 的指针计算提到判界之前。

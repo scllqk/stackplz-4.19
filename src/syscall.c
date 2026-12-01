@@ -41,6 +41,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         return 0;
     }
     mystic_stat_inc(MYSTIC_STAT_ENTER_POINT_HIT);
+    diag_reset();
     STAGE(1);
 
     u32 filter_key = 0;
