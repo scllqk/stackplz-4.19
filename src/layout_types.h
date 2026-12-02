@@ -46,6 +46,10 @@ struct mystic_stats {
     u64 last_p1;    /* kprobe regs->regs[1] 原值 */
     u64 last_ksy;   /* kprobe regs->syscallno 原值 */
     u64 last_comm;
+    /* 诊断专用：read_args 结束时走到第几个 op、写了多少条记录。
+     * 只由 read_args 之后的探针写入，避免被其它事件的诊断覆盖。 */
+    u64 diag_opidx;
+    u64 diag_saveidx;
 };
 
 /* stat slots */

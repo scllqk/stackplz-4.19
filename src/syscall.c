@@ -144,8 +144,8 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         u32 dk = 0;
         struct mystic_stats *dg = bpf_map_lookup_elem(&stats_map, &dk);
         if (dg) {
-            dg->last_nr8 = op_ctx->op_key_index;
-            dg->last_ksy = op_ctx->save_index;
+            dg->diag_opidx = op_ctx->op_key_index;
+            dg->diag_saveidx = op_ctx->save_index;
         }
     }
 
