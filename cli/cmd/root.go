@@ -118,6 +118,11 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 
 	var err error
 
+	// --jstack 是栈解析的修饰开关，单独给 --jstack 时自动带上 --stack
+	if gconfig.JavaStack {
+		gconfig.UnwindStack = true
+	}
+
 	// 首先根据全局设定设置日志输出
 	dir, _ := os.Getwd()
 	log_path := dir + "/" + gconfig.LogFile
