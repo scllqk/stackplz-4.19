@@ -97,8 +97,8 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     return 0;
 #elif DIAG_TRIVIAL_CALLEE == 2
     /* 2：保留 110 字节栈初始化，其余全不碰 —— 切「栈帧」与「map 操作」 */
-    u8 tmp[MAX_ELEMENT_SIZE] = {};
-    (void)event; (void)ptr; (void)size; (void)index; (void)tmp;
+    u8 dtmp[MAX_ELEMENT_SIZE] = {};
+    (void)event; (void)ptr; (void)size; (void)index; (void)dtmp;
     return 0;
 #endif
     // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），必须走内核读
