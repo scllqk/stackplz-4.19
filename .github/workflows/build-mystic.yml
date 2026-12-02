@@ -76,4 +76,5 @@ jobs:
           path: |
             bin/stackplz-mystic
             user/assets/*.o
+            preload_libs/**
           retention-days: 30
