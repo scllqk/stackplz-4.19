@@ -86,7 +86,7 @@ static __always_inline buf_t *get_buf(int idx)
  */
 
 #ifndef DIAG_TRIVIAL_CALLEE
-#define DIAG_TRIVIAL_CALLEE 3
+#define DIAG_TRIVIAL_CALLEE 4
 #endif
 
 static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
@@ -95,6 +95,15 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     /* 1：只验证调用本身，不碰栈、不碰 map */
     (void)event; (void)ptr; (void)size; (void)index;
     return 0;
+#elif DIAG_TRIVIAL_CALLEE == 4
+    /* 4：子程序里只调用一个「不需要栈参数」的 helper，完全不碰 map。
+     *   存活 → helper 调用发射正常，问题在 map 查表的栈键指针(FP)
+     *   挂死 → 子程序里的 helper 调用本身就是坏的 */
+    (void)event; (void)ptr; (void)size; (void)index;
+    {
+        u64 pid = bpf_get_current_pid_tgid();
+        return (int)(pid & 1);
+    }
 #elif DIAG_TRIVIAL_CALLEE == 3
     /* 3：用 stage 闸切开「子程序里的 map 操作」与「110 字节栈写入」
      *   --max-stage 60 → 只执行 map 操作（dbg_stage+gate），栈写入不执行
