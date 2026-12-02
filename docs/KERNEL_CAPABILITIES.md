@@ -132,3 +132,95 @@ grep -n "BPF_COMPLEXITY_LIMIT_INSNS" include/linux/bpf.h
 grep -n "ringbuf_map_ops" kernel/bpf/ringbuf.c include/linux/bpf_types.h
 grep -n "BPF_FUNC_probe_read_user_str\|BPF_FUNC_send_signal\|BPF_FUNC_probe_write_user" kernel/trace/bpf_trace.c
 ```
+
+---
+
+## 6. 非 eBPF 手段（同样能提升能力/性能，且部分更强）
+
+> 结论先行：**不依赖 eBPF 的观测通道这块内核基本都开着**，可以直接用；
+> eBPF 只是其中一条路，不是唯一路。
+
+### 6.1 tracefs 动态事件（kprobe/uprobe）— ✅ 现在就能用（已实测）
+
+| 项 | 实测结果 |
+|---|---|
+| 挂载 | `tracefs on /sys/kernel/tracing` ✓ |
+| 文件 | `kprobe_events` / `uprobe_events` 均存在且可写 ✓ |
+| 实测 | 注册 `p:sp_demo __arm64_sys_openat ...` 后 5 秒抓到 **7538 行** |
+| 注意 1 | `tracing_on` 默认 **0**，必须先 `echo 1 > tracing_on` |
+| 注意 2 | arm64 的 `__arm64_sys_*` 入参是 `struct pt_regs *`，`%x0` 是内核指针不是 dfd；要用 `$argN`（新内核）或 `+8(%x0)`/`+16(%x0)` 按 pt_regs 布局取真参数；或改挂内层 `do_sys_*` |
+| 价值 | 无需验证器/JIT，内核受限环境可用；支持 `%reg`、`+offs(%reg)`、`:string`、`:ustring`、`:x64` 等修饰符 |
+| 局限 | ftrace 环形缓冲吞吐低于 perf/ringbuf；每事件一次格式化的开销大 |
+
+### 6.2 perf_event_open（tracepoint/采样 + 用户寄存器/栈）
+- `CONFIG_PERF_EVENTS=y`、`CONFIG_HAVE_PERF_REGS=y`、`CONFIG_HAVE_SYSCALL_TRACEPOINTS=y` ✓
+- `PERF_SAMPLE_REGS_USER | PERF_SAMPLE_STACK_USER` 可以让**内核**在事件点直接把用户寄存器与用户栈拷出来，
+  不需要 BPF 也不需要用户态 maps 解析。
+- 采样模式（`sample_period=N`）可把高频 syscall 的观测开销降到 1/N，是"只看趋势"场景的最佳性价比。
+- 局限：arm64 的内核侧用户栈展开走 FP 链，质量不如 libunwindstack 的 DWARF/CFI。
+
+### 6.3 audit 子系统 — ✅ 已开（`CONFIG_AUDIT=y`、`CONFIG_AUDITSYSCALL=y`）
+- `auditctl -a always,exit -F arch=b64 -S openat` 可做**内核态系统调用审计**，带参数与路径过滤，开销远低于 ptrace。
+- 适合做"合规/取证"型采集，或与 BPF 结果交叉验证。
+
+### 6.4 ptrace — ✅ 可用（无需配置）
+- `PTRACE_SYSCALL` / `PTRACE_GET_SYSCALL_INFO`(5.3) 通用但每次 syscall 停两次，开销最大，只作兜底。
+
+### 6.5 fanotify — ❌ 未开（需重编，配置级）
+- 只想监控"文件被谁打开"时，fanotify 比 syscall 追踪便宜一个数量级。
+
+### 6.6 seccomp 用户态通知 — ❌ 不可用
+- `SECCOMP_RET_USER_NOTIF` 是 5.0 特性，本内核 uapi 里没有；需 backport。
+
+---
+
+## 7. 内核配置项：现状 + 按"开启难度"排序
+
+> 设备实际值取自 `/proc/config.gz`（6705 行）。
+
+### 7.1 现状一览
+
+| 配置 | 现状 | 影响 |
+|---|---|---|
+| `CONFIG_KPROBE_EVENTS` | ✅ y | tracefs kprobe 可用 |
+| `CONFIG_UPROBE_EVENTS` | ✅ y | tracefs uprobe 可用 |
+| `CONFIG_PERF_EVENTS` / `HAVE_PERF_REGS` / `HAVE_SYSCALL_TRACEPOINTS` | ✅ y | perf 采样/寄存器 |
+| `CONFIG_AUDIT` / `AUDITSYSCALL` | ✅ y | 内核审计 |
+| `CONFIG_KALLSYMS_ALL` | ✅ y | 全内核符号 |
+| `CONFIG_SECCOMP` / `SECCOMP_FILTER` | ✅ y | seccomp（无 user_notif） |
+| `CONFIG_FTRACE` | ✅ y | ftrace 框架（但无 tracer） |
+| `CONFIG_FUNCTION_TRACER` / `FUNCTION_GRAPH_TRACER` / `DYNAMIC_FTRACE` | ❌ 未设置 | 设备上 `available_tracers` 只有 `nop` |
+| `CONFIG_FTRACE_SYSCALLS` | ❌ 未设置 | 无 `syscalls:sys_enter_*` 事件 |
+| `CONFIG_BPF_KPROBE_OVERRIDE` | ❌ 未设置 | 无 `bpf_override_return` |
+| `CONFIG_DEBUG_INFO_BTF` | ❌ 未设置 | 无 BTF/CO-RE |
+| `CONFIG_HW_BREAKPOINT` | ❌ 未设置 | 无 perf 硬件断点/内存 watchpoint |
+| `CONFIG_FANOTIFY` | ❌ 未设置 | 无文件事件 |
+| `CONFIG_BPF_LSM` | ❌ 不存在 | 4.19 无此特性（5.7 才有） |
+
+### 7.2 开启难度：低 → 高
+
+**★☆☆ 纯 defconfig 一行（编译即得，零代码风险）**
+1. `CONFIG_BPF_KPROBE_OVERRIDE=y` → `bpf_override_return` 可用 → **能在 BPF 里改 syscall 返回值**（做"拒绝调用/伪造成功"）
+2. `CONFIG_FTRACE_SYSCALLS=y` → 每个 syscall 独立的 `sys_enter_*`/`sys_exit_*` 事件 → tracefs/perf 都能按 syscall 名订阅，不用 raw 后再自己判号
+3. `CONFIG_FUNCTION_TRACER=y` + `CONFIG_DYNAMIC_FTRACE=y` + `CONFIG_FUNCTION_GRAPH_TRACER=y` → ftrace 函数级/调用图追踪（非 BPF），做延迟分析很直接
+4. `CONFIG_FANOTIFY=y` → 文件访问事件（open/close/access），比 syscall 追踪便宜
+5. `CONFIG_HW_BREAKPOINT=y` → perf 硬件断点/内存 watchpoint（监视某个地址被谁读写）
+6. `CONFIG_DEBUG_INFO_BTF=y` → BTF/CO-RE；4.18+ 支持，但编译需要 `pahole`，构建链要补一步（比前 5 项多一件事）
+
+**★★☆ 改 config + 小补丁/背移植**
+7. `SECCOMP_RET_USER_NOTIF`（5.0 backport）→ 用户态 seccomp 拦截，可做无 BPF 的 syscall 拦截器
+8. `PTRACE_GET_SYSCALL_INFO`（5.3）→ 更完整的 ptrace 系统调用信息
+
+**★★★ 大工程（不建议）**
+9. BPF trampoline / fentry-fexit（5.5）→ 需要 trampoline 子系统整体移植
+10. BPF LSM（5.7）→ 需要 LSM 框架改动
+
+### 7.3 建议优先级
+
+| 顺序 | 项 | 收益 | 成本 |
+|---|---|---|---|
+| 1 | `CONFIG_BPF_KPROBE_OVERRIDE` | 能力质变（可改返回值） | 一行 |
+| 2 | `CONFIG_FTRACE_SYSCALLS` | 观测面扩大、tracefs 更易用 | 一行 |
+| 3 | `CONFIG_HW_BREAKPOINT` | 能力新增（内存 watchpoint） | 一行 |
+| 4 | `CONFIG_FUNCTION_TRACER` 三件套 | 性能分析（调用图） | 一行起 |
+| 5 | `CONFIG_DEBUG_INFO_BTF` | 可移植性/CO-RE | 一行 + pahole |
