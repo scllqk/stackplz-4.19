@@ -49,3 +49,52 @@ const char* get_stack(char* dl_path, char* map_buffer, void* opt, void* unwind_b
 
     return (*fptr)(map_buffer, opt, unwind_buf, stack_buf);
 }
+
+/* ---------------- StackPlzV2（jstack） ---------------- */
+typedef const char* (*FPTR2)(int, void*, void*, void*);
+FPTR2 fptr2 = NULL;
+
+static void* stackplz_handle(char* dl_path)
+{
+    static void* cached = NULL;
+    if (cached != NULL) {
+        return cached;
+    }
+    char full_path[256];
+    sprintf(full_path, "%s/%s", dl_path, "libbase.so");
+    dlopen(full_path, RTLD_NOW);
+    sprintf(full_path, "%s/%s", dl_path, "liblzma.so");
+    dlopen(full_path, RTLD_NOW);
+    sprintf(full_path, "%s/%s", dl_path, "libunwindstack.so");
+    dlopen(full_path, RTLD_NOW);
+    sprintf(full_path, "%s/%s", dl_path, "libstackplz.so");
+    cached = dlopen(full_path, RTLD_NOW);
+    return cached;
+}
+
+/* 运行期探测 libstackplz.so 的能力：旧库只有 StackPlz（UnwindOption 是
+ * {reg_mask, show_pc}），新库还导出 StackPlzV2（UnwindOption 是
+ * {abi, stack_size, dyn_size, reg_mask, show_pc}）。两者 ABI 不兼容，
+ * 必须先探测再选调用方式，否则会出现 can't get sp reg value。 */
+int lib_has_stackv2(char* dl_path)
+{
+    static int cached = -1;
+    if (cached >= 0) {
+        return cached;
+    }
+    void* handle = stackplz_handle(dl_path);
+    cached = (handle != NULL && dlsym(handle, "StackPlzV2") != NULL) ? 1 : 0;
+    return cached;
+}
+
+const char* get_stackv2(char* dl_path, int pid, void* opt, void* unwind_buf, void* stack_buf)
+{
+    if (fptr2 == NULL) {
+        void* handle = stackplz_handle(dl_path);
+        fptr2 = (FPTR2)dlsym(handle, "StackPlzV2");
+        if (fptr2 == NULL) {
+            return "";
+        }
+    }
+    return (*fptr2)(pid, opt, unwind_buf, stack_buf);
+}
