@@ -43,6 +43,18 @@ func (this *PointArg) SetFlagsFormat(format string) {
 		p = argtype.NewNumFlags(this.TypeIndex, argtype.SocketFlagsConfig)
 	case "perm_flags":
 		p = argtype.NewNumFlags(this.TypeIndex, argtype.PermissionFlagsConfig)
+	case "file_flags":
+		p = argtype.NewNumFlags(this.TypeIndex, argtype.FileFlagsConfig)
+	case "access_flags":
+		p = argtype.NewNumFlags(this.TypeIndex, argtype.AccessFlagsConfig)
+	case "inotify_flags":
+		p = argtype.NewNumFlags(this.TypeIndex, argtype.InotifyFlagsConfig)
+	case "mmap_flags":
+		p = argtype.NewNumFlags(this.TypeIndex, argtype.MapFlagsConfig)
+	case "mremap_flags":
+		p = argtype.NewNumFlags(this.TypeIndex, argtype.MreapFlagsConfig)
+	case "prot_flags":
+		p = argtype.NewNumFlags(this.TypeIndex, argtype.ProtFlagsConfig)
 	default:
 		panic("...")
 	}

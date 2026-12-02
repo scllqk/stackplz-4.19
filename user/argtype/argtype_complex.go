@@ -485,6 +485,16 @@ func R_NUM_ARRAY(type_index, length uint32) IArgType {
 	return r_ARRAY(p, length)
 }
 
+// R_NUM_ARRAY_FMT 按配置文件里的 format 决定数组元素的进制显示（与上游一致）
+func R_NUM_ARRAY_FMT(type_index, length uint32, format string) IArgType {
+	if format == "hex" {
+		p := NewNumFormat(GetArgType(type_index), FORMAT_HEX)
+		return r_ARRAY(p, length)
+	}
+	p := NewNumFormat(GetArgType(type_index), FORMAT_NUM)
+	return r_ARRAY(p, length)
+}
+
 func parse_STAT(ctx IArgType, ptr uint64, buf *bytes.Buffer, parse_more bool) string {
 	if !parse_more {
 		return fmt.Sprintf("0x%x", ptr)

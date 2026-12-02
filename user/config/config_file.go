@@ -98,11 +98,11 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 		}
 		var at argtype.IArgType
 		if type_name == "int_arr" {
-			at = argtype.R_NUM_ARRAY(INT, uint32(size))
+			at = argtype.R_NUM_ARRAY_FMT(INT, uint32(size), this.Format)
 		} else if type_name == "uint_arr" {
-			at = argtype.R_NUM_ARRAY(UINT, uint32(size))
+			at = argtype.R_NUM_ARRAY_FMT(UINT, uint32(size), this.Format)
 		} else {
-			at = argtype.R_NUM_ARRAY(UINT64, uint32(size))
+			at = argtype.R_NUM_ARRAY_FMT(UINT64, uint32(size), this.Format)
 		}
 		point_arg.SetTypeIndex(at.GetTypeIndex())
 		point_arg.SetGroupType(EBPF_UPROBE_ENTER)
@@ -129,7 +129,7 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 		point_arg.SetHexFormat()
 	case "hexdump":
 		point_arg.SetHexFormat()
-	case "fcntl_flags", "statx_flags", "unlink_flags", "socket_flags", "perm_flags", "msg_flags":
+	case "inotify_flags", "access_flags", "mmap_flags", "mremap_flags", "file_flags", "prot_flags", "fcntl_flags", "statx_flags", "unlink_flags", "socket_flags", "perm_flags", "msg_flags":
 		point_arg.SetFlagsFormat(this.Format)
 	case "":
 		// 没设置就默认方式处理
