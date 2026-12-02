@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -76,20 +77,8 @@ func (this *PerfBRK) runBreakpoint() error {
 	if this.mconf.BrkAddr == 0 {
 		return errors.New("--brk 地址为空")
 	}
-	if this.mconf.BrkPid <= 0 {
-		return errors.New("--brk 需要配合 --brk-pid 指定目标进程")
-	}
 	pid := this.mconf.BrkPid
 	addr := this.mconf.BrkAddr
-
-	commBuf, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
-	if err != nil {
-		return fmt.Errorf("目标进程 %d 不存在或无法读取: %v", pid, err)
-	}
-	this.comm = strings.TrimSpace(string(commBuf))
-
-	// 采全部 33 个通用寄存器（x0..x30, sp, pc）
-	regMask := uint64(1)<<(perfRegLast+1) - 1
 
 	// 断点类型/长度来自 CLI（--brk addr:x|r|w|rw、--brk-len），未指定按执行断点处理
 	bpType := this.mconf.BrkType
@@ -105,6 +94,28 @@ func (this *PerfBRK) runBreakpoint() error {
 		this.logger.Printf("BRK\texec 断点长度只能是 4，已把 %d 改为 4", bpLen)
 		bpLen = 4
 	}
+
+	// 内核地址断点：arm64 的 hw_breakpoint_arch_parse 明确禁止 per-task 内核断点
+	// （EL1 && bp->hw.target -> EINVAL），只能按 CPU 全系统挂。
+	if this.mconf.BrkKernel {
+		if pid > 0 {
+			this.logger.Printf("BRK\t内核断点不支持 --brk-pid=%d（arm64 限制），改用全系统按 CPU 模式", pid)
+		}
+		return this.runKernelWide(addr, bpType, bpLen)
+	}
+
+	if pid <= 0 {
+		return errors.New("--brk 需要配合 --brk-pid 指定目标进程")
+	}
+
+	commBuf, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return fmt.Errorf("目标进程 %d 不存在或无法读取: %v", pid, err)
+	}
+	this.comm = strings.TrimSpace(string(commBuf))
+
+	// 采全部 33 个通用寄存器（x0..x30, sp, pc）
+	regMask := uint64(1)<<(perfRegLast+1) - 1
 
 	// 只有需要解栈时才采用户栈：每次命中在 NMI 上下文拷贝 8KB 代价极高，
 	// 断点落在热点指令上会把 CPU 拖死（实测：open64+220 死循环直接硬挂）。
@@ -254,8 +265,15 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 		return
 	}
 	p += 8 // time
-	if pid != wantPid {
+	if wantPid >= 0 && pid != wantPid {
 		return
+	}
+	comm := this.comm
+	if wantPid < 0 {
+		// 全系统模式：comm 按记录里的 pid 现取
+		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
+			comm = strings.TrimSpace(string(b))
+		}
 	}
 
 	if !need(8) {
@@ -292,7 +310,7 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 		this.logger.Printf("BRK\tsample#%d abi=%d pc=%x sp=%x lr=%x fp=%x stack=%d bytes", this.hits, abi, pc, sp, lr, regs[29], len(stackData))
 	}
 	line := fmt.Sprintf("[%d|%d|%s] brk addr=0x%x pc=0x%x sp=0x%x lr=0x%x",
-		pid, tid, this.comm, ip, pc, sp, lr)
+		pid, tid, comm, ip, pc, sp, lr)
 
 	if this.mconf.UnwindStack && len(stackData) > 0 {
 		ubuf := &event.UnwindBuf{}
@@ -340,4 +358,141 @@ func init() {
 	mod.name = MODULE_NAME_BRK
 	mod.mType = PROBE_TYPE_BREAKPOINT
 	Register(mod)
+}
+
+// runKernelWide 全系统（按 CPU）挂内核地址硬件断点。
+// arm64 不允许 per-task 内核断点，perf_event_open 必须 pid=-1 + 指定 cpu。
+func (this *PerfBRK) runKernelWide(addr uint64, bpType uint32, bpLen uint64) error {
+	cpus, err := onlineCpus()
+	if err != nil {
+		return fmt.Errorf("读取 online CPU 失败: %v", err)
+	}
+	regMask := uint64(1)<<(perfRegLast+1) - 1
+	pageSize := os.Getpagesize()
+	dataPages := 8
+
+	type ring struct {
+		cpu  int
+		fd   int
+		mm   []byte
+		meta *unix.PerfEventMmapPage
+		data []byte
+		tail uint64
+	}
+	rings := make([]*ring, 0, len(cpus))
+	cleanup := func() {
+		for _, r := range rings {
+			unix.IoctlSetInt(r.fd, unix.PERF_EVENT_IOC_DISABLE, 0)
+			unix.Munmap(r.mm)
+			unix.Close(r.fd)
+		}
+	}
+	defer cleanup()
+
+	limit := this.mconf.BrkLimit
+	for _, cpu := range cpus {
+		attr := unix.PerfEventAttr{
+			Type:             unix.PERF_TYPE_BREAKPOINT,
+			Size:             uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
+			Bp_type:          bpType,
+			Ext1:             addr,
+			Ext2:             bpLen,
+			Sample:           1,
+			Sample_type:      unix.PERF_SAMPLE_IP | unix.PERF_SAMPLE_TID | unix.PERF_SAMPLE_TIME | unix.PERF_SAMPLE_REGS_USER,
+			Sample_regs_user: regMask,
+			Wakeup:           1,
+			// bit0 disabled | bit6 exclude_hv；内核地址必须 exclude_kernel=0
+			Bits: uint64(1<<0 | 1<<6),
+		}
+		fd, err := unix.PerfEventOpen(&attr, -1, cpu, -1, 0)
+		if err != nil {
+			return fmt.Errorf("perf_event_open(cpu=%d) 失败: %v", cpu, err)
+		}
+		mm, err := unix.Mmap(fd, 0, (1+dataPages)*pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+		if err != nil {
+			unix.Close(fd)
+			return fmt.Errorf("mmap(cpu=%d) 失败: %v", cpu, err)
+		}
+		if err := unix.IoctlSetInt(fd, unix.PERF_EVENT_IOC_ENABLE, 0); err != nil {
+			unix.Munmap(mm)
+			unix.Close(fd)
+			return fmt.Errorf("enable(cpu=%d) 失败: %v", cpu, err)
+		}
+		rings = append(rings, &ring{cpu: cpu, fd: fd, mm: mm,
+			meta: (*unix.PerfEventMmapPage)(unsafe.Pointer(&mm[0])), data: mm[pageSize:]})
+	}
+
+	this.logger.Printf("BRK\tkernel hw breakpoint installed: addr=0x%x type=%d len=%d cpus=%d limit=%d",
+		addr, bpType, bpLen, len(cpus), limit)
+
+	for {
+		select {
+		case <-this.ctx.Done():
+			this.logger.Printf("BRK\tstopped, hits=%d", this.hits)
+			return nil
+		default:
+		}
+
+		for _, r := range rings {
+			dataLen := uint64(len(r.data))
+			head := atomic.LoadUint64(&r.meta.Data_head)
+			for r.tail < head {
+				off := r.tail % dataLen
+				hdr := make([]byte, 8)
+				copyWrap(hdr, r.data, off)
+				recType := binary.LittleEndian.Uint32(hdr[0:4])
+				recSize := binary.LittleEndian.Uint16(hdr[6:8])
+				if recSize < 8 || uint64(recSize) > 1<<20 {
+					r.tail = head
+					break
+				}
+				if head-r.tail < uint64(recSize) {
+					break
+				}
+				rec := make([]byte, recSize)
+				copyWrap(rec, r.data, off)
+				if recType == 9 {
+					this.handleSample(-1, rec[8:])
+				}
+				r.tail += uint64(recSize)
+				if limit > 0 && this.hits >= limit {
+					this.logger.Printf("BRK\t达到命中上限 %d，已自动关闭断点", limit)
+					return nil
+				}
+			}
+			atomic.StoreUint64(&r.meta.Data_tail, r.tail)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// onlineCpus 解析 /sys/devices/system/cpu/online（如 "0-7" 或 "0-3,5"）
+func onlineCpus() ([]int, error) {
+	b, err := os.ReadFile("/sys/devices/system/cpu/online")
+	if err != nil {
+		return nil, err
+	}
+	var cpus []int
+	for _, part := range strings.Split(strings.TrimSpace(string(b)), ",") {
+		if part == "" {
+			continue
+		}
+		if strings.Contains(part, "-") {
+			rng := strings.SplitN(part, "-", 2)
+			lo, e1 := strconv.Atoi(rng[0])
+			hi, e2 := strconv.Atoi(rng[1])
+			if e1 != nil || e2 != nil {
+				continue
+			}
+			for c := lo; c <= hi; c++ {
+				cpus = append(cpus, c)
+			}
+		} else if c, e := strconv.Atoi(part); e == nil {
+			cpus = append(cpus, c)
+		}
+	}
+	if len(cpus) == 0 {
+		return nil, errors.New("no online cpu")
+	}
+	return cpus, nil
 }
