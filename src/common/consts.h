@@ -16,7 +16,7 @@
 #if defined(__MODULE_STACK)
     #define MAX_OP_COUNT 64
 #elif defined(__MODULE_SYSCALL)
-    #define MAX_OP_COUNT 64
+    #define MAX_OP_COUNT 128
 #else
     #define MAX_OP_COUNT 512
 #endif
