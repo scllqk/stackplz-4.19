@@ -139,6 +139,15 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     STAGE(90);   // 切分点：N=7 在此返回（不调 read_args），N=8 才进子程序
     read_args(p, point_args, op_ctx, sys_regs);
     STAGE(8);
+    /* 诊断：read_args 结束后走了多少个 op 键、写了多少条记录 */
+    {
+        u32 dk = 0;
+        struct mystic_stats *dg = bpf_map_lookup_elem(&stats_map, &dk);
+        if (dg) {
+            dg->last_nr8 = op_ctx->op_key_index;
+            dg->last_ksy = op_ctx->save_index;
+        }
+    }
 
     if (op_ctx->skip_flag) {
         op_ctx->skip_flag = 0;
