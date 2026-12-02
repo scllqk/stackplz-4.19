@@ -94,7 +94,9 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     STAGE(3);
 
     // event->context 已经有进程的信息了
-    save_to_submit_buf(p->event, (void *)&sysno, sizeof(u32), 0);
+    /* 用户态 Arg_reg 是 1 字节 index + 8 字节值，这里必须写满 8 字节，
+     * 否则整个参数流错位，Go 侧解析会 panic: EOF（实测）。 */
+    save_to_submit_buf(p->event, (void *)&syscallno, sizeof(u64), 0);
     STAGE(4);
 
     // 先获取 lr sp pc 并发送 这样可以尽早计算调用来源情况
