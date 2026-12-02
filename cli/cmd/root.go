@@ -92,7 +92,9 @@ var mconfig = config.NewModuleConfig()
 
 func init() {
 	// 命令行开关必须在 mconfig 初始化后再同步，模块只能看到 mconfig
-	mconfig.SyscallMode = "kprobe"
+	// 默认 raw：本内核 kprobe 模式的 BPF 程序会让验证器爆炸（close 150s 未收敛，
+	// openat 35s 才加载完），raw_tracepoint 1~2s 且功能等价。
+	mconfig.SyscallMode = "raw"
 }
 
 // 只在 --scan-offsets 时使用：在运行内核上扫描 task_struct 真实偏移
@@ -750,7 +752,7 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&gconfig.MaxStage, "max-stage", 0, "diagnostic gate: BPF returns early past this stage number (0 = unlimited); used to bisect the path that wedges the kernel")
 	rootCmd.PersistentFlags().IntVar(&gconfig.ProbeLevel, "probe-level", 0, "bisect level: 1=filter only, 2=parse args but no submit")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.ProbeOnly, "probe-only", false, "attach BPF but only count calls (no parsing, no events); for isolating kernel stability")
-	rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "kprobe", "how to hook syscalls: kprobe (per-syscall) or raw (raw_tracepoint, for kernels where kprobe ctx is broken)")
+	rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "raw", "how to hook syscalls: raw (raw_tracepoint, default; fast) or kprobe (per-syscall; VERY slow to load on this kernel)")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Color, "color", false, "enable color for log file")
 	rootCmd.PersistentFlags().BoolVarP(&gconfig.FmtJson, "json", "j", false, "log event as json format")
 	rootCmd.PersistentFlags().StringVarP(&gconfig.LogFile, "out", "o", "stackplz_tmp.log", "save the log to file")
