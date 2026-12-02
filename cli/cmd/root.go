@@ -702,6 +702,10 @@ func init() {
 
 	rootCmd.PersistentFlags().StringVar(&gconfig.KillSignal, "kill", "", "send signal when hit uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/...")
 	rootCmd.PersistentFlags().StringVar(&gconfig.TKillSignal, "tkill", "", "send signal to thread when hit uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/...")
+	// 与上游对齐：--kill SIGSTOP 后自动恢复、关闭默认线程黑名单、额外库搜索目录
+	rootCmd.PersistentFlags().BoolVar(&gconfig.AutoResume, "auto", false, "auto resume when use --kill SIGSTOP")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.FullTName, "full-tname", false, "disable default thread name black list")
+	rootCmd.PersistentFlags().StringArrayVar(&gconfig.LibraryDirs, "libdirs", []string{}, "lib dirs, library directory path or apk path")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Rpc, "rpc", false, "enable rpc")
 	rootCmd.PersistentFlags().StringVar(&gconfig.RpcPath, "rpc-path", "127.0.0.1:41718", "rpc path, default 127.0.0.1:41718")
 	// 硬件断点设定

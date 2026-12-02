@@ -50,6 +50,10 @@ type GlobalConfig struct {
 	NoUserRead  bool
 	MaxStage    int
 	NoExit      bool
+	// AutoResume 配合 --kill SIGSTOP：每处理完一条事件就把目标进程恢复运行
+	AutoResume bool
+	// FullTName 关闭默认线程名黑名单（默认会过滤掉 RenderThread/mali/hwui 等噪声线程）
+	FullTName bool
 	Buffer      uint32
 	MaxOp       uint32
 	BrkPid      int

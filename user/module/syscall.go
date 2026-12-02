@@ -312,7 +312,10 @@ func (this *MSyscall) update_thread_filter() {
         panic(fmt.Sprintf("find [%s] failed, err:%v", map_name, err))
     }
 
-    var thread_blacklist []string = []string{
+    // --full-tname 时整份默认线程黑名单都不生效（上游同款行为）
+    var thread_blacklist []string = []string{}
+    if !this.mconf.FullTName {
+        thread_blacklist = []string{
         "Profile Saver",
         "Runtime worker",
         "ReferenceQueueD",
@@ -332,6 +335,7 @@ func (this *MSyscall) update_thread_filter() {
         "hwuiTask0",
         "hwuiTask1",
         "NDK MediaCodec_",
+        }
     }
 
     for _, v := range thread_blacklist {

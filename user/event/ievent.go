@@ -204,6 +204,18 @@ func DelStopped(pid uint32) {
     delete(stopped_pid_list, pid)
 }
 
+// LetItResume 处理完一条事件后恢复单个进程（配合 --auto / --kill SIGSTOP）
+func LetItResume(stopped_pid uint32) {
+	err := syscall.Kill(int(stopped_pid), syscall.SIGCONT)
+	if err != nil {
+		if err == syscall.ESRCH {
+			DelStopped(stopped_pid)
+		} else {
+			DelStopped(stopped_pid)
+		}
+	}
+}
+
 func LetItRun() {
     fmt.Printf("------LetItRun------\n")
     for stopped_pid := range stopped_pid_list {
