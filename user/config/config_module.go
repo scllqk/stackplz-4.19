@@ -728,6 +728,7 @@ type ModuleConfig struct {
 	BrkPid      int
 	BrkAddr     uint64
 	BrkLen      uint64
+	BrkLimit    uint64
 	BrkType     uint32
 	BrkKernel   bool
 	Color       bool

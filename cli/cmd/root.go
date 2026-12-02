@@ -379,6 +379,7 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 		}
 		mconfig.BrkLen = gconfig.BrkLen
 		mconfig.BrkPid = gconfig.BrkPid
+		mconfig.BrkLimit = gconfig.BrkLimit
 		infos := strings.Split(gconfig.BrkAddr, ":")
 		if len(infos) > 2 {
 			return errors.New(fmt.Sprintf("parse for %s failed, format invaild", gconfig.BrkAddr))
@@ -747,6 +748,7 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&gconfig.BrkPid, "brk-pid", -1, "set hardware breakpoint pid")
 	rootCmd.PersistentFlags().StringVar(&gconfig.BrkLib, "brk-lib", "", "as library base address")
 	rootCmd.PersistentFlags().Uint64Var(&gconfig.BrkLen, "brk-len", 4, "hardware breakpoint length, default 4, support [1, 8]")
+	rootCmd.PersistentFlags().Uint64Var(&gconfig.BrkLimit, "brk-limit", 1000, "auto disable breakpoint after N hits (0 = unlimited)")
 	// 缓冲区大小设定 单位M
 	rootCmd.PersistentFlags().Uint32VarP(&gconfig.Buffer, "buffer", "b", 8, "perf cache buffer size, default 8M")
 	rootCmd.PersistentFlags().Uint32Var(&gconfig.MaxOp, "maxop", 64, "max operation count for uprobe, at least 192 for string array")

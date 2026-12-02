@@ -112,17 +112,26 @@ func (this *PerfBRK) runBreakpoint() error {
 		bpLen = 4
 	}
 
+	// 只有需要解栈时才采用户栈：每次命中在 NMI 上下文拷贝 8KB 代价极高，
+	// 断点落在热点指令上会把 CPU 拖死（实测：open64+220 死循环直接硬挂）。
+	sampleType := uint64(unix.PERF_SAMPLE_IP | unix.PERF_SAMPLE_TID |
+		unix.PERF_SAMPLE_TIME | unix.PERF_SAMPLE_REGS_USER)
+	sampleStack := uint32(0)
+	if this.mconf.UnwindStack {
+		sampleType |= unix.PERF_SAMPLE_STACK_USER
+		sampleStack = 8192
+	}
+
 	attr := unix.PerfEventAttr{
-		Type:    unix.PERF_TYPE_BREAKPOINT,
-		Size:    uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
-		Bp_type: uint32(bpType),
-		Ext1:    addr,  // bp_addr
-		Ext2:    bpLen, // bp_len
-		Sample:  1,
-		Sample_type: unix.PERF_SAMPLE_IP | unix.PERF_SAMPLE_TID | unix.PERF_SAMPLE_TIME |
-			unix.PERF_SAMPLE_REGS_USER | unix.PERF_SAMPLE_STACK_USER,
+		Type:              unix.PERF_TYPE_BREAKPOINT,
+		Size:              uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
+		Bp_type:           uint32(bpType),
+		Ext1:              addr,  // bp_addr
+		Ext2:              bpLen, // bp_len
+		Sample:            1,
+		Sample_type:       sampleType,
 		Sample_regs_user:  regMask,
-		Sample_stack_user: 8192,
+		Sample_stack_user: sampleStack,
 		Wakeup:            1,
 		// bit0 disabled | bit5 exclude_kernel | bit6 exclude_hv
 		Bits: 1<<0 | 1<<5 | 1<<6,
@@ -151,8 +160,10 @@ func (this *PerfBRK) runBreakpoint() error {
 	data := mm[pageSize:]
 	dataLen := uint64(len(data))
 
-	this.logger.Printf("BRK\thw breakpoint installed: addr=0x%x pid=%d(%s) type=%d len=%d",
-		addr, pid, this.comm, bpType, bpLen)
+	limit := this.mconf.BrkLimit
+	this.logger.Printf("BRK	hw breakpoint installed: addr=0x%x pid=%d(%s) type=%d len=%d limit=%d",
+		addr, pid, this.comm, bpType, bpLen, limit)
+	this.logger.Printf("BRK	提示：断点落在热点指令上会持续触发，达到 limit 后自动关闭（0=不限）")
 
 	var tail uint64
 	var lostTotal uint64
@@ -189,6 +200,14 @@ func (this *PerfBRK) runBreakpoint() error {
 				lostTotal += binary.LittleEndian.Uint64(rec[16:24])
 			}
 			tail += uint64(recSize)
+
+			if limit > 0 && this.hits >= limit {
+				// 先停断点再收尾，避免还在 NMI 里继续放大
+				unix.IoctlSetInt(fd, unix.PERF_EVENT_IOC_DISABLE, 0)
+				atomic.StoreUint64(&meta.Data_tail, tail)
+				this.logger.Printf("BRK	达到命中上限 %d，已自动关闭断点（hits=%d lost=%d）", limit, this.hits, lostTotal)
+				return nil
+			}
 		}
 		atomic.StoreUint64(&meta.Data_tail, tail)
 		time.Sleep(20 * time.Millisecond)

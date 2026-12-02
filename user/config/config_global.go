@@ -64,6 +64,7 @@ type GlobalConfig struct {
 	BrkAddr     string
 	BrkLib      string
 	BrkLen      uint64
+	BrkLimit    uint64
 	LogFile     string
 	DumpFile    string
 	ParseFile   string
