@@ -168,7 +168,7 @@ func (this *MSyscall) attachSyscalls() error {
         return fmt.Errorf("%s\tprogram kprobe_sys_enter not found", this.Name())
     }
     exitProg, ok := this.coll.Programs["kretprobe_sys_exit"]
-    if !ok {
+    if !ok && !this.mconf.NoExit {
         return fmt.Errorf("%s\tprogram kretprobe_sys_exit not found", this.Name())
     }
 
@@ -193,13 +193,15 @@ func (this *MSyscall) attachSyscalls() error {
             }
             this.links = append(this.links, kl)
 
-            kr, err := link.Kretprobe(symbol, exitProg, nil)
-            if err != nil {
-                this.logger.Printf("%s\tskip kretprobe %s: %v", this.Name(), symbol, err)
-                _ = kl.Close()
-                continue
+            if exitProg != nil {
+                kr, err := link.Kretprobe(symbol, exitProg, nil)
+                if err != nil {
+                    this.logger.Printf("%s\tskip kretprobe %s: %v", this.Name(), symbol, err)
+                    _ = kl.Close()
+                    continue
+                }
+                this.links = append(this.links, kr)
             }
-            this.links = append(this.links, kr)
             ok++
         }
         if ok > 0 {
