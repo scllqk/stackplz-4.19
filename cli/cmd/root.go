@@ -272,6 +272,19 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 			return fmt.Errorf("can not find pkg_uid=%d", pkg_uid)
 		}
 		addLibPath(info.Name)
+		// 该 uid 已有进程在跑时，把它们的 maps 路径也加入搜索路径
+		// （与 -p 分支一致；否则 uprobe 找不到 /apex 下的系统库）
+		for _, pid := range FindPidsByUid(pkg_uid) {
+			search_paths, err := event.FindLibPaths(pid)
+			if err != nil {
+				continue
+			}
+			for _, search_path := range search_paths {
+				if !slices.Contains(gconfig.LibraryDirs, search_path) {
+					gconfig.LibraryDirs = append(gconfig.LibraryDirs, search_path)
+				}
+			}
+		}
 	}
 	// 根据 pkg_name 解析进程架构、获取库文件搜索路径
 	pkg_names := strings.Split(gconfig.Name, ",")
@@ -760,4 +773,40 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&gconfig.NoSysCall, "no-syscall", "", "syscall black list, max 20")
 	// config hook
 	rootCmd.PersistentFlags().StringArrayVarP(&gconfig.ConfigFiles, "config", "c", []string{}, "hook config file")
+}
+
+// FindPidsByUid 扫描 /proc/<pid>/status 找出属于指定 uid 的所有进程。
+// -u 场景下原实现只加 APK 目录，不会像 -p 那样读 maps，导致 uprobe 找不到系统库。
+func FindPidsByUid(uid uint32) []uint32 {
+	var pid_list []uint32
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return pid_list
+	}
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil {
+			continue
+		}
+		content, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(content), "\n") {
+			if !strings.HasPrefix(line, "Uid:") {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if v, err := strconv.ParseUint(fields[1], 10, 32); err == nil && uint32(v) == uid {
+					pid_list = append(pid_list, uint32(pid))
+				}
+			}
+			break
+		}
+	}
+	return pid_list
 }

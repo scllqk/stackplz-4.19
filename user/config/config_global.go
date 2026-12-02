@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/exp/slices"
@@ -55,7 +57,7 @@ type GlobalConfig struct {
 	// FullTName 关闭默认线程名黑名单（默认会过滤掉 RenderThread/mali/hwui 等噪声线程）
 	FullTName bool
 	// JavaStack 启用 Java 栈解析（走 StackPlzV2 + AndroidUnwinder，能解析 ART 帧）
-	JavaStack bool
+	JavaStack   bool
 	Buffer      uint32
 	MaxOp       uint32
 	BrkPid      int
@@ -194,12 +196,19 @@ func (this *GlobalConfig) Parse_Libinfo(library string, sconfig *StackUprobeConf
 			}
 		}
 		if len(full_paths) == 0 {
+			// 兜底：从任意存活进程的 maps 里定位同名库。
+			// Android 10+ 的系统库在 /apex/... 下，而 -u/--name 场景
+			// LibraryDirs 只有 APK 目录（甚至为空），光靠目录搜索找不到 libc.so。
+			if p, e := findLibFromProcMaps(library); e == nil {
+				sconfig.LibPath = p
+				return nil
+			}
 			err = this.FindLibInApk(library, sconfig)
 			if err == nil {
 				return err
 			}
 			// 没找到
-			return fmt.Errorf("can not find %s in these paths\n\t%s", library, strings.Join(search_paths[:], "\n\t"))
+			return fmt.Errorf("can not find %s in these paths\n	%s", library, strings.Join(search_paths[:], "\n	"))
 		}
 		// 在已有的搜索路径下可能存在多个同名的库 提示用户指定全路径
 		if len(full_paths) > 1 {
@@ -210,4 +219,54 @@ func (this *GlobalConfig) Parse_Libinfo(library string, sconfig *StackUprobeConf
 	}
 	sconfig.RealFilePath = sconfig.LibPath
 	return err
+}
+
+// findLibFromProcMaps 从任意存活进程的 /proc/<pid>/maps 中定位同名库的绝对路径。
+// 用于没有具体 pid、也没有显式 --libdirs 的场景：Android 10+ 的系统库都在
+// /apex/com.android.runtime/... 下，APK 目录里根本找不到 libc.so。
+// 多个候选时优先返回 lib64 路径（本工具只支持 arm64）。
+func findLibFromProcMaps(library string) (string, error) {
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return "", err
+	}
+	found := make(map[string]struct{})
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil {
+			continue
+		}
+		content, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(content), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 6 {
+				continue
+			}
+			p := fields[5]
+			if strings.HasSuffix(p, " (deleted)") || filepath.Base(p) != library {
+				continue
+			}
+			found[p] = struct{}{}
+		}
+	}
+	if len(found) == 0 {
+		return "", fmt.Errorf("not found")
+	}
+	paths := make([]string, 0, len(found))
+	for p := range found {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if strings.Contains(p, "lib64") {
+			return p, nil
+		}
+	}
+	return paths[0], nil
 }
