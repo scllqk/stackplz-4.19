@@ -12,7 +12,7 @@ jobs:
       - name: Checkout unwinddaemon
         uses: actions/checkout@v4
         with:
-          repository: SeeFlowerX/unwinddaemon
+          repository: scllqk/unwinddaemon
           path: ud
 
       - name: Fetch submodules (shallow, AOSP android14-release)
