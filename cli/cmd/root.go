@@ -450,6 +450,12 @@ func runFunc(command *cobra.Command, args []string) {
 		os.Exit(0)
 	}
 	mconfig.SyscallMode = gconfig.SyscallMode
+	// 上游 stackplz 只有 raw_tracepoint（src/syscall.c 里没有 kprobe section），
+	// kprobe 模式是本仓库额外加的。实测本内核下 kprobe 程序的验证器开销爆炸
+	// （close 150s 未收敛、openat 35s 才加载完），因此显式使用时要提醒。
+	if mconfig.SyscallMode == "kprobe" {
+		mconfig.GetLogger().Printf("WARN: --syscall-mode kprobe 在本内核上验证器极慢（实测 35s~150s+ 才加载），推荐 raw")
+	}
 	mconfig.ProbeOnly = gconfig.ProbeOnly
 	mconfig.NoUserRead = gconfig.NoUserRead
 	mconfig.MaxStage = gconfig.MaxStage
