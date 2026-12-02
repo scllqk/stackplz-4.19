@@ -5,8 +5,8 @@
 | # | 接口 | 我们的用法 | 内核实现/校验点 | 结论 |
 |---|---|---|---|---|
 | 1 | `raw_tracepoint/sys_enter,sys_exit` | `--syscall-mode raw`（已验证） | `kernel/trace/bpf_trace.c` raw tp 注册；`CONFIG_HAVE_SYSCALL_TRACEPOINTS=y` | ✅ 实测 4175 事件/零错误 |
-| 2 | `perf_uprobe`（uprobe） | `--stack -l <lib>` | `kernel/trace/trace_event_perf.c:302` `perf_uprobe_init()`：**`attr.uprobe_path` 为空直接 -EINVAL**；`create_local_trace_uprobe()` 还要求 `d_is_reg()` | ✅ 已修：RealFilePath 必须非空（曾因提前 return 漏赋值 → EINVAL） |
-| 3 | `perf_kprobe`（kprobe） | **默认** `--syscall-mode kprobe` | `trace_event_perf.c:248` `perf_kprobe_init()`：`kprobe_func`（=config1）非空即可，空则回退 addr；`create_local_trace_kprobe()` | ❌ **BPF_PROG_LOAD 卡在验证器**（goroutine 栈：`sys.ProgLoad` → `NewCollectionWithOptions` → `MSyscall.start`），默认模式不可用 |
+| 2 | `perf_uprobe`（uprobe） | `--stack -l <lib>` | `kernel/trace/trace_event_perf.c:302` `perf_uprobe_init()`：**`attr.uprobe_path` 为空直接 -EINVAL**；`create_local_trace_uprobe()` 还要求 `d_is_reg()` | ✅ 已修并实测：裸库名 `-l libc.so` → 21 事件；`-u 10335` 冷启动 → 17 事件（修复前为 `can not find libc.so` / `invalid argument`） |
+| 3 | `perf_kprobe`（kprobe） | 可选 `--syscall-mode kprobe`（默认已改 raw） | `trace_event_perf.c:248` `perf_kprobe_init()`：`kprobe_func`（=config1）非空即可，空则回退 addr | ⚠️ 内核接口本身可用，但**我们的 BPF 程序让验证器爆炸**（close 150s 未收敛、openat 35s 才加载）。**上游 stackplz 没有 kprobe 模式**（`src/syscall.c` 只有 `raw_tracepoint/sys_enter|sys_exit`，也没有 `--syscall-mode` 开关）——kprobe 是本仓库额外实现，已降级为显式 opt-in + 告警 |
 | 4 | `bpf_probe_read_user` / `_kernel` | 取用户态字符串/结构 | `kernel/bpf/helpers.c:748` 返回 `bpf_probe_read_kernel_proto`（4.19 背移植） | ✅ uapi+实现均存在 |
 | 5 | `bpf_send_signal` / `_thread` | `--kill` 信号 | uapi `FN(send_signal)` 存在（4.18+） | ✅ 存在（未单独实测） |
 | 6 | `BPF_MAP_TYPE_PERF_EVENT_ARRAY` | 事件输出 | `kernel/bpf/bpf_types.h` 注册 | ✅ 实测出事件 |
@@ -17,6 +17,21 @@
 
 ## 待办
 
-1. **kprobe 模式**：默认值必须改成 `raw`（或修掉验证器爆炸），否则默认命令直接卡死。
-2. kprobe 修好后需实测 kretprobe（exit 侧）。
+1. ~~kprobe 模式默认值~~：已改 `raw` 并对显式 kprobe 告警。
+2. 若要支持 kprobe，需要把 syscall 程序的 op 数降到 ~32 再测（验证器开销随 op×迭代增长）。
 3. `bpf_send_signal` 需要一次实测（配合 `--kill`）。
+
+## 结论：上游怎么做的
+
+上游 `SeeFlowerX/stackplz` 的系统调用追踪**只有 raw_tracepoint**：
+
+```c
+// upstream/src/syscall.c
+SEC("raw_tracepoint/sched_process_fork")
+SEC("raw_tracepoint/sys_enter")
+SEC("raw_tracepoint/sys_exit")
+```
+
+全仓没有 `--syscall-mode` 开关；`grep -r kprobe src/*.c` 只命中 `PROBE_TYPE_KPROBE`（uprobe 模块的类型常量）。
+所以"kprobe 挂 syscall"是本移植仓库额外引入的，未经过上游验证 —— 这正是它会在本内核上验证器爆炸的原因。
+上游 `read_args()` 里也留了注释："增加循环次数的时候 验证器耗时也会增加"。
