@@ -40,7 +40,28 @@ func cstr(b []byte) string {
 // LayoutSelfTest 在运行中的内核上验证 mystic_layout.h 里的静态偏移。
 // 思路：task_struct 里读出来的值，必须和与偏移无关的 helper 返回值一致。
 // 不一致说明偏移与当前内核不符，继续跑只会得到垃圾数据，必须直接拒绝启动。
+// LayoutSelfTest 带重试：自检结果 map 是多个 CPU 共享的，并发触发时会读到
+// 撕裂样本（例如 task->pid 来自 CPU A、helper tid 来自 CPU B），表现为随机
+// 报「offset 不匹配」并拒绝启动。实测同一二进制同一内核下会时好时坏。
+// 因此单次失败不作为结论，连续多次失败才判定布局真的不对。
 func LayoutSelfTest() (string, error) {
+	const attempts = 5
+	var lastMsg string
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		msg, err := layoutSelfTestOnce()
+		if err == nil {
+			if i > 0 {
+				return msg + fmt.Sprintf(" [retried %d times]", i), nil
+			}
+			return msg, nil
+		}
+		lastMsg, lastErr = msg, err
+	}
+	return lastMsg, fmt.Errorf("%v (after %d attempts)", lastErr, attempts)
+}
+
+func layoutSelfTestOnce() (string, error) {
 	obj, err := assets.Asset("user/assets/selftest.o")
 	if err != nil {
 		return "", fmt.Errorf("selftest asset missing: %v", err)
