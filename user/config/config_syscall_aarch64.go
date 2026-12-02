@@ -473,7 +473,7 @@ func init() {
 	R(204, "getsockname", A("sockfd", INT), B("addr", SOCKADDR), A("addrlen", SOCKLEN_T))
 	R(205, "getpeername", A("sockfd", INT), B("addr", SOCKADDR), A("addrlen", SOCKLEN_T))
 	R(206, "sendto", A("sockfd", INT), A("*buf", BUFFER_X2), A("len", SIZE_T), A("flags", INT_SOCKET_FLAGS), A("addr", SOCKADDR), A("addrlen", SOCKLEN_T))
-	R(207, "recvfrom", A("sockfd", INT), B("*buf", BUFFER_X2), A("len", SIZE_T), A("flags", INT_SOCKET_FLAGS))
+	R(207, "recvfrom", A("sockfd", INT), B("*buf", BUFFER_X2), A("len", SIZE_T), A("flags", INT_SOCKET_FLAGS), B("addr", SOCKADDR), A("addrlen", SOCKLEN_T))
 	R(208, "setsockopt", A("sockfd", INT), A("level", INT), A("optname", INT), A("optval", POINTER), A("optlen", SOCKLEN_T))
 	R(209, "getsockopt", A("sockfd", INT), A("level", INT), A("optname", INT), B("optval", POINTER), A("optlen", POINTER))
 	R(210, "shutdown", A("sockfd", INT), A("how", INT))
