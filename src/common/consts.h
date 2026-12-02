@@ -10,7 +10,10 @@
 
 /* 32 次全内联的 op 分派会让验证器状态爆炸（日志 8MB 仍被截断）。
  * 本内核上改为 8，配合"无 bpf-to-bpf 调用"的要求。 */
-#define MAX_OP_COUNT 8
+/* 每个参数至少 2 个 op（READ_SAVE_REG + MOVE_REG_VALUE），字符串再加 1 个。
+ * 实测 openat 需要 9 个，8 会把后两个参数整个截掉（表现为 flags=<eof>）。
+ * 上游是 32；这里用 32 并保持 C/Go 两侧完全一致。 */
+#define MAX_OP_COUNT 32
 
 // clang-format off
 #define MAX_PERCPU_BUFSIZE (1 << 15)  // set by the kernel as an upper bound
