@@ -86,7 +86,7 @@ static __always_inline buf_t *get_buf(int idx)
  */
 
 #ifndef DIAG_TRIVIAL_CALLEE
-#define DIAG_TRIVIAL_CALLEE 2
+#define DIAG_TRIVIAL_CALLEE 3
 #endif
 
 static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
@@ -95,10 +95,19 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     /* 1：只验证调用本身，不碰栈、不碰 map */
     (void)event; (void)ptr; (void)size; (void)index;
     return 0;
-#elif DIAG_TRIVIAL_CALLEE == 2
-    /* 2：保留 110 字节栈初始化，其余全不碰 —— 切「栈帧」与「map 操作」 */
-    u8 dtmp[MAX_ELEMENT_SIZE] = {};
-    (void)event; (void)ptr; (void)size; (void)index; (void)dtmp;
+#elif DIAG_TRIVIAL_CALLEE == 3
+    /* 3：用 stage 闸切开「子程序里的 map 操作」与「110 字节栈写入」
+     *   --max-stage 60 → 只执行 map 操作（dbg_stage+gate），栈写入不执行
+     *   --max-stage 61 → 再执行 __builtin_memset 的 110 字节栈写入 */
+    (void)event; (void)ptr;
+    STAGE(60);
+    {
+        u8 dtmp[MAX_ELEMENT_SIZE];
+        __builtin_memset(dtmp, (int)size, sizeof(dtmp));
+        (void)dtmp[0];
+    }
+    STAGE(61);
+    (void)index;
     return 0;
 #endif
     // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），必须走内核读
