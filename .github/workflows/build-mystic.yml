@@ -10,6 +10,7 @@ on:
     paths:
       - "src/**"
       - "user/**"
+      - "cli/**"
       - "preload_libs/**"
       - "Makefile"
       - "go.mod"
