@@ -457,7 +457,7 @@ func runFunc(command *cobra.Command, args []string) {
 	}()
 	if gconfig.Rpc {
 		rpc.SetupRpc(ctx, Logger, gconfig)
-		rpc.StartRpcServer(stopper, gconfig.RpcPath)
+		rpc.StartRpcServer(ctx, gconfig.RpcPath)
 		os.Exit(0)
 	}
 	mconfig.SyscallMode = gconfig.SyscallMode

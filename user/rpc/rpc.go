@@ -103,7 +103,7 @@ func ParseMsg(payload []byte) (*BrkOptions, error) {
 	return brk, nil
 }
 
-func StartRpcServer(stopper chan os.Signal, rpcPath string) {
+func StartRpcServer(ctx context.Context, rpcPath string) {
 	addr, err := net.ResolveTCPAddr("tcp4", rpcPath)
 	if err != nil {
 		Logger.Println("Error ResolveTCPAddr:", err)
@@ -118,11 +118,12 @@ func StartRpcServer(stopper chan os.Signal, rpcPath string) {
 
 	defer l.Close()
 
+	// 只监听 ctx：信号由 runFunc 的单一 reader 统一转成 cancel，
+	// 避免和模块/其他 goroutine 抢同一个 signal channel（抢不到的一方永远收不到退出）。
 	go func() {
-		<-stopper
-		Logger.Println("\nReceived Ctrl+C, shutting down...")
+		<-ctx.Done()
+		Logger.Println("\nshutting down rpc server...")
 		_ = l.Close()
-		os.Exit(0)
 	}()
 
 	Logger.Println("Server waiting for client...")
@@ -130,8 +131,13 @@ func StartRpcServer(stopper chan os.Signal, rpcPath string) {
 	for {
 		conn, err := l.Accept()
 		if err != nil {
-			Logger.Println("Error accepting:", err)
-			return
+			select {
+			case <-ctx.Done():
+				return
+			default:
+				Logger.Println("Error accepting:", err)
+				return
+			}
 		}
 
 		Logger.Println("Client connected.")
