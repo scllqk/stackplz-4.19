@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"stackplz/user/common"
 	"stackplz/user/config"
 	"stackplz/user/event"
@@ -34,8 +35,11 @@ func (this *EventParser) ParseDump(dump_name string) {
 	if dump_name == "" {
 		return
 	}
-	dir, _ := os.Getwd()
-	dump_path := dir + "/" + dump_name
+	dump_path := dump_name
+	if !filepath.IsAbs(dump_name) {
+		dir, _ := os.Getwd()
+		dump_path = dir + "/" + dump_name
+	}
 	// 提前打开文件
 	f, err := os.Open(dump_path)
 	if err != nil {

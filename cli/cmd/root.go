@@ -428,14 +428,17 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 		}
 		logger.Printf("set breakpoint at kernel:%t, addr:0x%x", mconfig.BrkKernel, mconfig.BrkAddr)
 	}
-	if !enable_hook {
-		logger.Fatal("hook nothing, plz set -w/--point or -s/--syscall or --brk")
-	}
+	// --parse 是离线回放：不需要任何 hook，先处理并直接返回，
+	// 否则会被下面的 "hook nothing" 校验挡掉（历史 bug）。
 	if gconfig.ParseFile != "" {
 		parser := event_parser.NewEventParser()
 		parser.SetLogger(logger)
 		parser.SetConf(mconfig)
 		parser.ParseDump(gconfig.ParseFile)
+		return nil
+	}
+	if !enable_hook {
+		logger.Fatal("hook nothing, plz set -w/--point or -s/--syscall or --brk")
 	}
 	mconfig.DumpOpen(gconfig.DumpFile)
 	return nil
