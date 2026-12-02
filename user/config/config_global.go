@@ -160,6 +160,17 @@ func (this *GlobalConfig) Parse_Libinfo(library string, sconfig *StackUprobeConf
 	sconfig.NonElfOffset = 0
 	search_paths := this.LibraryDirs
 
+	// 不变式：只要解析出了 LibPath，RealFilePath 就必须非空。
+	// RealFilePath 是真正传给 perf_uprobe 的 attr.uprobe_path，留空会让内核
+	// 在 perf_uprobe_init() 里因 path[0]=='\0' 直接返回 -EINVAL
+	// （表现为 "creating perf_uprobe PMU: ... invalid argument"）。
+	// 用 defer 统一兜底，避免任何新增的提前 return 再次漏掉赋值。
+	defer func() {
+		if err == nil && sconfig.LibPath != "" && sconfig.RealFilePath == "" {
+			sconfig.RealFilePath = sconfig.LibPath
+		}
+	}()
+
 	if library == "" {
 		return errors.New("empty library path")
 	}
@@ -260,7 +271,15 @@ func findLibFromProcMaps(library string) (string, error) {
 	}
 	paths := make([]string, 0, len(found))
 	for p := range found {
-		paths = append(paths, p)
+		// 只接受本进程命名空间内确实存在的路径：
+		// maps 里的路径属于“那个进程”的挂载命名空间，跨命名空间时
+		// 我们的 kern_path 可能解析不到，直接传给内核只会拿到 ENOENT/EINVAL。
+		if _, err := os.Stat(p); err == nil {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return "", fmt.Errorf("not found")
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
