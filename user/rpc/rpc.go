@@ -35,17 +35,19 @@ type RespMsg struct {
 // {"brk_pid":3695,"brk_len":4,"brk_type":"x","brk_addr":"0x79e16b0890"}
 
 type BrkOptions struct {
-	BrkPid  int
-	BrkLen  uint64
-	BrkType uint32
-	BrkAddr uint64
+	BrkPid    int
+	BrkLen    uint64
+	BrkType   uint32
+	BrkAddr   uint64
+	BrkKernel bool
 }
 
 type BrkOptionsRaw struct {
-	BrkPid  int    `json:"brk_pid"`
-	BrkLen  uint64 `json:"brk_len"`
-	BrkType string `json:"brk_type"`
-	BrkAddr string `json:"brk_addr"`
+	BrkPid    int    `json:"brk_pid"`
+	BrkLen    uint64 `json:"brk_len"`
+	BrkType   string `json:"brk_type"`
+	BrkAddr   string `json:"brk_addr"`
+	BrkKernel bool   `json:"brk_kernel"`
 }
 
 func BrkIt(opts *BrkOptions) {
@@ -64,7 +66,7 @@ func BrkIt(opts *BrkOptions) {
 	mconfig.BrkAddr = opts.BrkAddr
 	mconfig.BrkLen = opts.BrkLen
 	mconfig.BrkType = opts.BrkType
-	mconfig.BrkKernel = false
+	mconfig.BrkKernel = opts.BrkKernel
 	mod.Init(Ctx, Logger, mconfig)
 	err := mod.Run()
 	if err != nil {
@@ -100,6 +102,11 @@ func ParseMsg(payload []byte) (*BrkOptions, error) {
 		return nil, errors.New(fmt.Sprintf("parse for %s failed, err:%v", brk_raw.BrkAddr, err))
 	}
 	brk.BrkAddr = addr
+	brk.BrkKernel = brk_raw.BrkKernel
+	if addr&0xffffff0000000000 > 0 {
+		// 与命令行一致：内核地址自动按内核断点处理，避免用户漏传 brk_kernel
+		brk.BrkKernel = true
+	}
 	return brk, nil
 }
 

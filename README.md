@@ -367,10 +367,32 @@ LR比较，需要提前计算用于比较的值：
 
 3.11 支持远程硬件断点，frida联动
 
-- server 监听命令 ./stackplz --rpc --stack
+- server 监听命令 `./stackplz --rpc --stack`
 - client frida脚本参考 [frida_hw_brk.js](./frida_hw_brk.js)
 - 端口可以通过`--rpc-path`修改，默认`127.0.0.1:41718`
-- 用其他发socket也可以，自行实现
+
+协议（TCP）：请求/响应均为 **4 字节小端长度 + JSON**，连接可复用。
+
+请求字段：
+
+| 字段 | 类型 | 说明 |
+| :- | :- | :- |
+| `brk_pid` | int | 目标 pid |
+| `brk_addr` | string | 断点地址，支持 `0x` 前缀；`0xffffff...` 自动按内核地址处理 |
+| `brk_type` | string | `r` / `w` / `rw` / `x` |
+| `brk_len` | int | 执行断点必须 4；`r`/`w`/`rw` 取 1/2/4/8 |
+| `brk_kernel` | bool | 可选，显式声明内核地址（不传时按地址前缀自动判断） |
+
+响应：`{"status":"ok","msg":"register breakpoint success"}` 或 `{"status":"error","msg":"..."}`。
+
+仓库自带一个只依赖标准库的客户端：
+
+```bash
+python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
+python3 tools/rpc_client.py --pid 1234 --addr 0xffffff93c5beb634 --type x --kernel
+```
+
+用其他方式发 socket 也可以，按上面的协议自行实现。
 
 3.12 `-c/--config`配置文件
 
