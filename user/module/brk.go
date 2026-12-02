@@ -14,6 +14,7 @@ import (
 
 	"stackplz/user/config"
 	"stackplz/user/event"
+	"stackplz/user/util"
 
 	"github.com/cilium/ebpf"
 	manager "github.com/ehids/ebpfmanager"
@@ -291,7 +292,7 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 	line := fmt.Sprintf("[%d|%d|%s] brk addr=0x%x pc=0x%x sp=0x%x lr=0x%x",
 		pid, tid, this.comm, ip, pc, sp, lr)
 
-	if this.mconf.UnwindStack && len(stackData) > 0 && event.LibHasV2() {
+	if this.mconf.UnwindStack && len(stackData) > 0 {
 		ubuf := &event.UnwindBuf{}
 		ubuf.Abi = abi
 		ubuf.Data = stackData
@@ -304,14 +305,19 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 		ubuf.Regs[30] = lr
 		ubuf.Regs[31] = sp
 		ubuf.Regs[32] = pc
+		// RegMask 只标记真正采到的寄存器：x0..x7 + lr(30) + sp(31) + pc(32)，
+		// 否则 unwinder 会把没采到的通用寄存器当成 0 去用。
 		opt := &event.UnwindOption{
 			Abi:       abi,
 			StackSize: ubuf.StackSize,
 			DynSize:   ubuf.DynSize,
-			RegMask:   (1 << 33) - 1,
+			RegMask:   (1<<8 - 1) | (1 << 30) | (1 << 31) | (1 << 32),
 			ShowPC:    this.mconf.ShowPC,
 		}
-		line += event.ParseStackV2(pid, opt, ubuf)
+		// ParseStack 内部按库能力自动走 V2(远程)/V1(maps)，不依赖部署的是哪个 libstackplz.so
+		if maps, merr := util.ReadMapsByPid(uint32(pid)); merr == nil {
+			line += event.ParseStack(maps, opt, ubuf)
+		}
 	}
 	fmt.Println(line)
 }
