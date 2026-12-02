@@ -445,6 +445,13 @@ func runFunc(command *cobra.Command, args []string) {
 	stopper := make(chan os.Signal, 1)
 	signal.Notify(stopper, os.Interrupt, syscall.SIGTERM)
 	ctx, cancelFun := context.WithCancel(context.TODO())
+	// 收到中断就立刻取消 ctx：模块的 Run 可能阻塞在自己的循环里，
+	// 主流程等不到下面的 <-stopper（历史 bug：--brk 模块 timeout 杀不掉）。
+	go func() {
+		<-stopper
+		Logger.Printf("收到退出信号，正在停止模块")
+		cancelFun()
+	}()
 	if gconfig.Rpc {
 		rpc.SetupRpc(ctx, Logger, gconfig)
 		rpc.StartRpcServer(stopper, gconfig.RpcPath)
@@ -537,7 +544,7 @@ func runFunc(command *cobra.Command, args []string) {
 			}
 		}()
 
-		<-stopper
+		<-ctx.Done()
 	} else {
 		Logger.Println("No runnable modules, Exit(1)")
 		os.Exit(1)

@@ -165,8 +165,13 @@ func (this *PerfBRK) runBreakpoint() error {
 		addr, pid, this.comm, bpType, bpLen, limit)
 	this.logger.Printf("BRK	提示：断点落在热点指令上会持续触发，达到 limit 后自动关闭（0=不限）")
 
+	if this.mconf.Debug {
+		this.logger.Printf("BRK\tmmap ok: data_size=%d head=%d tail=%d", meta.Data_size, meta.Data_head, meta.Data_tail)
+	}
+
 	var tail uint64
 	var lostTotal uint64
+	lastReport := time.Now()
 
 	for {
 		select {
@@ -210,6 +215,10 @@ func (this *PerfBRK) runBreakpoint() error {
 			}
 		}
 		atomic.StoreUint64(&meta.Data_tail, tail)
+		if this.mconf.Debug && time.Since(lastReport) >= 2*time.Second {
+			this.logger.Printf("BRK\tstat head=%d tail=%d hits=%d lost=%d", atomic.LoadUint64(&meta.Data_head), tail, this.hits, lostTotal)
+			lastReport = time.Now()
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
@@ -272,6 +281,9 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 	}
 
 	this.hits++
+	if this.mconf.Debug && this.hits <= 3 {
+		this.logger.Printf("BRK\tsample#%d abi=%d regs[8..10]=%x/%x/%x stack=%d bytes", this.hits, abi, regs[8], regs[9], regs[10], len(stackData))
+	}
 	// 采样数组顺序：x0..x7, lr, sp, pc
 	pc := regs[perfRegSample-1]
 	sp := regs[perfRegSample-2]
