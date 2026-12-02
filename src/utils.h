@@ -363,9 +363,9 @@ static __always_inline u32 read_args(program_data_t* p, point_args_t* point_args
     // if (maxop > MAX_OP_COUNT) {
     //     maxop = MAX_OP_COUNT;
     // }
-    // 4.19 verifier: no variable-bound loops; const bound + full unroll.
-    // Functionality identical (32 ops), fat cases live in subprograms below.
-    #pragma unroll
+    // 本内核 backport 了 5.3 的有界循环（verifier 里 loop_ok && bpf_capable），
+    // root 下允许反向跳转，所以这里用真循环而不是 #pragma unroll：
+    // 展开会让程序体随 MAX_OP_COUNT 线性膨胀（256 时验证器处理预算 1M 直接爆掉）。
     for (int i = 0; i < MAX_OP_COUNT; i++) {
         if (op != NULL && op_ctx->post_code != OP_SKIP) {
             op_ctx->op_code = op_ctx->post_code;
