@@ -374,7 +374,7 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	}
 
 	if gconfig.BrkAddr != "" && strings.HasPrefix(gconfig.BrkAddr, "0x") {
-		if gconfig.BrkLen <= 0 && gconfig.BrkLen > 8 {
+		if gconfig.BrkLen <= 0 || gconfig.BrkLen > 8 {
 			return errors.New(fmt.Sprintf("BrkLen %d invaild, support [1, 8]", gconfig.BrkLen))
 		}
 		mconfig.BrkLen = gconfig.BrkLen

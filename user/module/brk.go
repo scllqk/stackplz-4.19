@@ -1,24 +1,49 @@
 package module
 
 import (
-	"stackplz/user/util"
-	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
-	"math"
-	"path/filepath"
-	"stackplz/assets"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
 	"stackplz/user/config"
 	"stackplz/user/event"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/btf"
 	manager "github.com/ehids/ebpfmanager"
 	"golang.org/x/sys/unix"
 )
 
+// 硬件执行断点常量（linux/hw_breakpoint.h）
+const (
+	hwBreakpointX  = 4 // HW_BREAKPOINT_X
+	hwBreakpointL4 = 4 // HW_BREAKPOINT_LEN_4，arm64 执行断点只允许 4
+)
+
+// arm64 perf 采样寄存器位（arch/arm64/include/uapi/asm/perf_regs.h）
+const (
+	perfRegX0     = 0
+	perfRegX7     = 7
+	perfRegLR     = 30
+	perfRegSP     = 31
+	perfRegPC     = 32
+	perfRegSample = 11 // x0..x7 + lr + sp + pc，按位升序
+)
+
+// PerfBRK 在任意地址下硬件执行断点，命中时打印 pc/sp/lr 与调用栈。
+//
+// 实现选择：走原生 perf 采样（PERF_TYPE_BREAKPOINT +
+// PERF_SAMPLE_REGS_USER|STACK_USER），不挂 eBPF。理由：
+//   - 断点事件在 NMI 上下文，挂 BPF 还要额外承担验证器与上下文类型风险；
+//   - 本内核（4.19.325 Mystic）实测 REGS_USER|STACK_USER 可用，拿到的
+//     pc/sp/lr + 用户栈与 eBPF 方案完全等价；
+//   - 解栈直接复用现有 libstackplz 远程解栈（ParseStackV2），输出与 --stack 一致。
 type PerfBRK struct {
 	Module
 	bpfManager        *manager.Manager
@@ -26,6 +51,8 @@ type PerfBRK struct {
 	eventFuncMaps     map[*ebpf.Map]event.IEventStruct
 	eventMaps         []*ebpf.Map
 	hookBpfFile       string
+	comm              string
+	hits              uint64
 }
 
 func (this *PerfBRK) Init(ctx context.Context, logger *log.Logger, conf config.IConfig) error {
@@ -36,139 +63,243 @@ func (this *PerfBRK) Init(ctx context.Context, logger *log.Logger, conf config.I
 	this.hookBpfFile = "perf_mmap.o"
 	return nil
 }
-func (this *PerfBRK) setupManager() error {
-	maps := []*manager.Map{}
-	probes := []*manager.Probe{}
 
-	events_map := &manager.Map{
-		Name: "brk_events",
+// Run 覆盖基类实现：断点模块自管 fd 与 ring buffer，不走 perf event array 读取器
+func (this *PerfBRK) Run() error { return this.runBreakpoint() }
+
+// Start 保留接口语义，实际启动在 Run 中完成
+func (this *PerfBRK) Start() error { return nil }
+
+func (this *PerfBRK) GetConf() config.IConfig { return this.mconf }
+
+func (this *PerfBRK) runBreakpoint() error {
+	if this.mconf.BrkAddr == 0 {
+		return errors.New("--brk 地址为空")
 	}
-	maps = append(maps, events_map)
-
-	// perf_probe := &manager.Probe{
-	// 	Section:      "perf_event",
-	// 	EbpfFuncName: "perf_event_handler",
-	// }
-	// probes = append(probes, perf_probe)
-
-	this.bpfManager = &manager.Manager{
-		Probes: probes,
-		Maps:   maps,
+	if this.mconf.BrkPid <= 0 {
+		return errors.New("--brk 需要配合 --brk-pid 指定目标进程")
 	}
-	return nil
-}
+	pid := this.mconf.BrkPid
+	addr := this.mconf.BrkAddr
 
-func (this *PerfBRK) setupManagerOptions() {
-	if this.mconf.ExternalBTF != "" {
-		byteBuf, err := assets.Asset("user/assets/" + this.mconf.ExternalBTF)
-		if err != nil {
-			this.logger.Fatalf("[setupManagerOptions] failed, err:%v", err)
-			return
-		}
-		spec, err := btf.LoadSpecFromReader((bytes.NewReader(byteBuf)))
+	commBuf, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return fmt.Errorf("目标进程 %d 不存在或无法读取: %v", pid, err)
+	}
+	this.comm = strings.TrimSpace(string(commBuf))
 
-		this.bpfManagerOptions = manager.Options{
-			DefaultKProbeMaxActive: 512,
-			VerifierOptions: ebpf.CollectionOptions{
-				Programs: ebpf.ProgramOptions{
-					LogSize:     2097152,
-					KernelTypes: spec,
-				},
-			},
-			RLimit: &unix.Rlimit{
-				Cur: math.MaxUint64,
-				Max: math.MaxUint64,
-			},
+	// x0..x7 + lr + sp + pc
+	var regMask uint64
+	for i := perfRegX0; i <= perfRegX7; i++ {
+		regMask |= 1 << uint(i)
+	}
+	regMask |= 1 << perfRegLR
+	regMask |= 1 << perfRegSP
+	regMask |= 1 << perfRegPC
+
+	// 断点类型/长度来自 CLI（--brk addr:x|r|w|rw、--brk-len），未指定按执行断点处理
+	bpType := this.mconf.BrkType
+	if bpType == 0 {
+		bpType = hwBreakpointX
+	}
+	bpLen := this.mconf.BrkLen
+	if bpLen == 0 {
+		bpLen = hwBreakpointL4
+	}
+	if bpType == hwBreakpointX && bpLen != 4 {
+		// arm64 只允许 4 字节执行断点（arch_build_bp_info 的硬性要求）
+		this.logger.Printf("BRK\texec 断点长度只能是 4，已把 %d 改为 4", bpLen)
+		bpLen = 4
+	}
+
+	attr := unix.PerfEventAttr{
+		Type:    unix.PERF_TYPE_BREAKPOINT,
+		Size:    uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
+		Bp_type: uint32(bpType),
+		Ext1:    addr,  // bp_addr
+		Ext2:    bpLen, // bp_len
+		Sample:  1,
+		Sample_type: unix.PERF_SAMPLE_IP | unix.PERF_SAMPLE_TID | unix.PERF_SAMPLE_TIME |
+			unix.PERF_SAMPLE_REGS_USER | unix.PERF_SAMPLE_STACK_USER,
+		Sample_regs_user:  regMask,
+		Sample_stack_user: 8192,
+		Wakeup:            1,
+		// bit0 disabled | bit5 exclude_kernel | bit6 exclude_hv
+		Bits: 1<<0 | 1<<5 | 1<<6,
+	}
+
+	fd, err := unix.PerfEventOpen(&attr, pid, -1, -1, 0)
+	if err != nil {
+		return fmt.Errorf("perf_event_open 失败(addr=0x%x pid=%d): %v", addr, pid, err)
+	}
+	defer unix.Close(fd)
+
+	pageSize := os.Getpagesize()
+	dataPages := 8
+	mm, err := unix.Mmap(fd, 0, (1+dataPages)*pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
+		return fmt.Errorf("mmap ring buffer 失败: %v", err)
+	}
+	defer unix.Munmap(mm)
+
+	if err = unix.IoctlSetInt(fd, unix.PERF_EVENT_IOC_ENABLE, 0); err != nil {
+		return fmt.Errorf("enable 断点失败: %v", err)
+	}
+	defer unix.IoctlSetInt(fd, unix.PERF_EVENT_IOC_DISABLE, 0)
+
+	meta := (*unix.PerfEventMmapPage)(unsafe.Pointer(&mm[0]))
+	data := mm[pageSize:]
+	dataLen := uint64(len(data))
+
+	this.logger.Printf("BRK\thw breakpoint installed: addr=0x%x pid=%d(%s) type=%d len=%d",
+		addr, pid, this.comm, bpType, bpLen)
+
+	var tail uint64
+	var lostTotal uint64
+
+	for {
+		select {
+		case <-this.ctx.Done():
+			this.logger.Printf("BRK\tstopped, hits=%d lost=%d", this.hits, lostTotal)
+			return nil
+		default:
 		}
-	} else {
-		this.bpfManagerOptions = manager.Options{
-			DefaultKProbeMaxActive: 512,
-			VerifierOptions: ebpf.CollectionOptions{
-				Programs: ebpf.ProgramOptions{
-					LogSize: 2097152,
-				},
-			},
-			RLimit: &unix.Rlimit{
-				Cur: math.MaxUint64,
-				Max: math.MaxUint64,
-			},
+
+		head := atomic.LoadUint64(&meta.Data_head)
+		for tail < head {
+			off := tail % dataLen
+			hdr := make([]byte, 8)
+			copyWrap(hdr, data, off)
+			recType := binary.LittleEndian.Uint32(hdr[0:4])
+			recSize := binary.LittleEndian.Uint16(hdr[6:8])
+			if recSize < 8 || uint64(recSize) > 1<<20 {
+				tail = head // 记录损坏，丢弃剩余
+				break
+			}
+			if head-tail < uint64(recSize) {
+				break // 半条记录，等下一轮
+			}
+			rec := make([]byte, recSize)
+			copyWrap(rec, data, off)
+
+			switch recType {
+			case 9: // PERF_RECORD_SAMPLE
+				this.handleSample(pid, rec[8:])
+			case 2: // PERF_RECORD_LOST
+				lostTotal += binary.LittleEndian.Uint64(rec[16:24])
+			}
+			tail += uint64(recSize)
 		}
+		atomic.StoreUint64(&meta.Data_tail, tail)
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func (this *PerfBRK) GetConf() config.IConfig {
-	return this.mconf
+// copyWrap 按环形缓冲区回绕方式拷贝
+func copyWrap(dst []byte, data []byte, off uint64) {
+	n := copy(dst, data[off:])
+	if n < len(dst) {
+		copy(dst[n:], data)
+	}
 }
 
-func (this *PerfBRK) Start() error {
-	return this.start()
+// handleSample 解析 PERF_RECORD_SAMPLE：ip,pid/tid,time,[abi,regs...],[size,stack...]
+func (this *PerfBRK) handleSample(wantPid int, b []byte) {
+	p := 0
+	need := func(n int) bool { return p+n <= len(b) }
+
+	if !need(8) {
+		return
+	}
+	ip := binary.LittleEndian.Uint64(b[p:])
+	p += 8
+	if !need(8) {
+		return
+	}
+	pid := int(binary.LittleEndian.Uint32(b[p:]))
+	tid := int(binary.LittleEndian.Uint32(b[p+4:]))
+	p += 8
+	if !need(8) {
+		return
+	}
+	p += 8 // time
+	if pid != wantPid {
+		return
+	}
+
+	if !need(8) {
+		return
+	}
+	abi := binary.LittleEndian.Uint64(b[p:])
+	p += 8
+	regs := make([]uint64, perfRegSample)
+	if abi != 0 {
+		for i := 0; i < perfRegSample; i++ {
+			if !need(8) {
+				return
+			}
+			regs[i] = binary.LittleEndian.Uint64(b[p:])
+			p += 8
+		}
+	}
+
+	var stackData []byte
+	if need(8) {
+		size := binary.LittleEndian.Uint64(b[p:])
+		p += 8
+		if size > 0 && uint64(p)+size <= uint64(len(b)) {
+			stackData = b[p : p+int(size)]
+		}
+	}
+
+	this.hits++
+	// 采样数组顺序：x0..x7, lr, sp, pc
+	pc := regs[perfRegSample-1]
+	sp := regs[perfRegSample-2]
+	lr := regs[perfRegSample-3]
+	line := fmt.Sprintf("[%d|%d|%s] brk addr=0x%x pc=0x%x sp=0x%x lr=0x%x",
+		pid, tid, this.comm, ip, pc, sp, lr)
+
+	if this.mconf.UnwindStack && len(stackData) > 0 && event.LibHasV2() {
+		ubuf := &event.UnwindBuf{}
+		ubuf.Abi = abi
+		ubuf.Data = stackData
+		ubuf.StackSize = uint64(len(stackData))
+		ubuf.DynSize = uint64(len(stackData))
+		// perf 顺序 → libunwind regset 顺序(x0..x30, sp, pc)
+		for i := 0; i <= perfRegX7; i++ {
+			ubuf.Regs[i] = regs[i]
+		}
+		ubuf.Regs[30] = lr
+		ubuf.Regs[31] = sp
+		ubuf.Regs[32] = pc
+		opt := &event.UnwindOption{
+			Abi:       abi,
+			StackSize: ubuf.StackSize,
+			DynSize:   ubuf.DynSize,
+			RegMask:   (1 << 33) - 1,
+			ShowPC:    this.mconf.ShowPC,
+		}
+		line += event.ParseStackV2(pid, opt, ubuf)
+	}
+	fmt.Println(line)
 }
+
+func (this *PerfBRK) Events() []*ebpf.Map { return this.eventMaps }
+
+func (this *PerfBRK) DecodeFun(em *ebpf.Map) (event.IEventStruct, bool) {
+	fun, found := this.eventFuncMaps[em]
+	return fun, found
+}
+
+func (this *PerfBRK) Stop() error  { return nil }
+func (this *PerfBRK) Close() error { return nil }
 
 func (this *PerfBRK) Clone() IModule {
 	mod := new(PerfBRK)
 	mod.name = this.name
 	mod.mType = this.mType
 	return mod
-}
-
-func (this *PerfBRK) start() error {
-	err := this.setupManager()
-	if err != nil {
-		return err
-	}
-	this.setupManagerOptions()
-
-	var bpfFileName = filepath.Join("user/assets", this.hookBpfFile)
-	byteBuf, err := assets.Asset(bpfFileName)
-
-	if err != nil {
-		return fmt.Errorf("%s\tcouldn't find asset %v .", this.Name(), err)
-	}
-
-	if err = this.bpfManager.InitWithOptions(bytes.NewReader(byteBuf), this.bpfManagerOptions); err != nil {
-		return fmt.Errorf("couldn't init manager %v", err)
-	}
-
-	// 把运行期布局写进这个 BPF 对象的 layout_map
-	if err = util.ApplyToManager(this.bpfManager); err != nil {
-		return fmt.Errorf("%s\tapply layout failed: %v", this.Name(), err)
-	}
-
-	if err = this.bpfManager.Start(); err != nil {
-		return fmt.Errorf("couldn't start bootstrap manager %v .", err)
-	}
-	err = this.initDecodeFun()
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (this *PerfBRK) initDecodeFun() (err error) {
-	map_name := "brk_events"
-	BrkEventsMap, found, err := this.bpfManager.GetMap(map_name)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return errors.New(fmt.Sprintf("cannot find map:%s", map_name))
-	}
-
-	this.eventMaps = append(this.eventMaps, BrkEventsMap)
-	brkEvent := &event.BrkEvent{}
-	brkEvent.SetConf(this.mconf)
-	this.eventFuncMaps[BrkEventsMap] = brkEvent
-
-	return nil
-}
-
-func (this *PerfBRK) Events() []*ebpf.Map {
-	return this.eventMaps
-}
-
-func (this *PerfBRK) DecodeFun(em *ebpf.Map) (event.IEventStruct, bool) {
-	fun, found := this.eventFuncMaps[em]
-	return fun, found
 }
 
 func init() {
