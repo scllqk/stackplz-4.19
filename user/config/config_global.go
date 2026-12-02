@@ -54,6 +54,8 @@ type GlobalConfig struct {
 	AutoResume bool
 	// FullTName 关闭默认线程名黑名单（默认会过滤掉 RenderThread/mali/hwui 等噪声线程）
 	FullTName bool
+	// JavaStack 启用 Java 栈解析（走 StackPlzV2 + AndroidUnwinder，能解析 ART 帧）
+	JavaStack bool
 	Buffer      uint32
 	MaxOp       uint32
 	BrkPid      int

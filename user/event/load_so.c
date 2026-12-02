@@ -49,3 +49,28 @@ const char* get_stack(char* dl_path, char* map_buffer, void* opt, void* unwind_b
 
     return (*fptr)(map_buffer, opt, unwind_buf, stack_buf);
 }
+
+/* ---------------- StackPlzV2（jstack） ---------------- */
+typedef const char* (*FPTR2)(int, void*, void*, void*);
+FPTR2 fptr2 = NULL;
+
+const char* get_stackv2(char* dl_path, int pid, void* opt, void* unwind_buf, void* stack_buf)
+{
+    if (fptr2 == NULL) {
+        char full_path[256];
+        void* handle;
+        sprintf(full_path, "%s/%s", dl_path, "libbase.so");
+        dlopen(full_path, RTLD_NOW);
+        sprintf(full_path, "%s/%s", dl_path, "liblzma.so");
+        dlopen(full_path, RTLD_NOW);
+        sprintf(full_path, "%s/%s", dl_path, "libunwindstack.so");
+        dlopen(full_path, RTLD_NOW);
+        sprintf(full_path, "%s/%s", dl_path, "libstackplz.so");
+        handle = dlopen(full_path, RTLD_NOW);
+        fptr2 = (FPTR2)dlsym(handle, "StackPlzV2");
+        if (fptr2 == NULL) {
+            return "";
+        }
+    }
+    return (*fptr2)(pid, opt, unwind_buf, stack_buf);
+}
