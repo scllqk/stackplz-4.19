@@ -581,7 +581,7 @@ func (this *MSyscall) watchStats() {
             if err := m.Lookup(uint32(0), &s); err != nil {
                 continue
             }
-            if s == prev {
+            if s == prev && !this.mconf.Debug {
                 continue
             }
             prev = s
