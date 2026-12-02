@@ -104,6 +104,17 @@ func (this *BrkEvent) ParseContextStack() {
         if err != nil {
             panic(fmt.Sprintf("UnwindStack ParseContext failed, err:%v", err))
         }
+        // 新库优先走 StackPlzV2（远程内存，可读 ELF；不依赖 maps 文本）
+        opt := &UnwindOption{}
+        opt.Abi = this.UnwindBuffer.Abi
+        opt.StackSize = this.UnwindBuffer.StackSize
+        opt.DynSize = this.UnwindBuffer.DynSize
+        opt.RegMask = (1 << 33) - 1
+        opt.ShowPC = this.mconf.ShowPC
+        if LibHasV2() {
+            this.Stackinfo = ParseStackV2(int(this.GetPid()), opt, this.UnwindBuffer)
+            return
+        }
         // 立刻获取堆栈信息 对于某些hook点前后可能导致maps发生变化的 堆栈可能不准确
         // 这里后续可以调整为只dlopen一次 拿到要调用函数的handle 不要重复dlopen
         content, err := util.ReadMapsByPid(this.GetPid())
@@ -119,12 +130,6 @@ func (this *BrkEvent) ParseContextStack() {
             }
             return
         }
-        opt := &UnwindOption{}
-        opt.Abi = this.UnwindBuffer.Abi
-        opt.StackSize = this.UnwindBuffer.StackSize
-        opt.DynSize = this.UnwindBuffer.DynSize
-        opt.RegMask = (1 << 33) - 1
-        opt.ShowPC = this.mconf.ShowPC
         this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
     } else if this.rec.ExtraOptions.ShowRegs {
         err := this.RegsBuffer.ParseContext(this.buf)

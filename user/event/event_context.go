@@ -282,6 +282,24 @@ func (this *ContextEvent) ParseContextStack() (err error) {
         if err != nil {
             panic(fmt.Sprintf("UnwindStack ParseContext failed, err:%v", err))
         }
+        opt := &UnwindOption{}
+        opt.Abi = this.UnwindBuffer.Abi
+        opt.StackSize = this.UnwindBuffer.StackSize
+        opt.DynSize = this.UnwindBuffer.DynSize
+        opt.RegMask = (1 << 33) - 1
+        opt.ShowPC = this.mconf.ShowPC
+        if this.mconf.Debug {
+        	this.logger.Printf("unwind-opt: abi=%d stack_size=%d dyn=%d data_len=%d sp=0x%x pc=0x%x lr=0x%x",
+        		opt.Abi, opt.StackSize, opt.DynSize, len(this.UnwindBuffer.Data),
+        		this.UnwindBuffer.Regs[31], this.UnwindBuffer.Regs[32], this.UnwindBuffer.Regs[30])
+        }
+        if LibHasV2() {
+        	// 新库一律走 StackPlzV2：它用 AndroidUnwinder + RemoteMaps + 远程内存，
+        	// 能读目标进程的 ELF/符号，也不依赖 maps 文本；StackPlz 只拿到离线栈缓冲
+        	// （[sp, sp+dyn)），读不到 ELF 头，Unwind() 第一帧就会失败（表现为 0 帧）。
+        	this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)
+        	return nil
+        }
         // 立刻获取堆栈信息 对于某些hook点前后可能导致maps发生变化的 堆栈可能不准确
         // 这里后续可以调整为只dlopen一次 拿到要调用函数的handle 不要重复dlopen
         content, err := util.ReadMapsByPid(this.Pid)
@@ -298,23 +316,7 @@ func (this *ContextEvent) ParseContextStack() (err error) {
             }
             return nil
         }
-        opt := &UnwindOption{}
-        opt.Abi = this.UnwindBuffer.Abi
-        opt.StackSize = this.UnwindBuffer.StackSize
-        opt.DynSize = this.UnwindBuffer.DynSize
-        opt.RegMask = (1 << 33) - 1
-        opt.ShowPC = this.mconf.ShowPC
-        if this.mconf.Debug {
-        	this.logger.Printf("unwind-opt: abi=%d stack_size=%d dyn=%d data_len=%d sp=0x%x pc=0x%x lr=0x%x",
-        		opt.Abi, opt.StackSize, opt.DynSize, len(this.UnwindBuffer.Data),
-        		this.UnwindBuffer.Regs[31], this.UnwindBuffer.Regs[32], this.UnwindBuffer.Regs[30])
-        }
-        if this.mconf.JavaStack && LibHasV2() {
-        	// StackPlzV2：AndroidUnwinder + RemoteMaps + DexFiles，可解析 ART/Java 帧
-        	this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)
-        } else {
-        	this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
-        }
+        this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
     } else if this.rec.ExtraOptions.ShowRegs {
         err = this.RegsBuffer.ParseContext(this.buf)
         if err != nil {
