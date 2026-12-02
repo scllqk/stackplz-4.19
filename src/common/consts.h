@@ -8,17 +8,20 @@
 #define MAX_LOOP_COUNT 32
 #define MAX_STRCMP_LEN 256
 
-/* 32 次全内联的 op 分派会让验证器状态爆炸（日志 8MB 仍被截断）。
- * 本内核上改为 8，配合"无 bpf-to-bpf 调用"的要求。 */
-/* 每个参数至少 2 个 op（READ_SAVE_REG + MOVE_REG_VALUE），字符串再加 1 个。
- * 实测 openat 需要 9 个，8 会把后两个参数整个截掉（表现为 flags=<eof>）。
- * 上游是 32；这里用 32 并保持 C/Go 两侧完全一致。 */
-#define MAX_OP_COUNT 32
+/* 与上游一致：按模块分档。syscall 需要 256（execve 的 argv/envp 数组很吃 op），
+ * stack 64。全内联后程序体变大，但实测本内核可以接受。 */
+#if defined(__MODULE_STACK)
+    #define MAX_OP_COUNT 64
+#elif defined(__MODULE_SYSCALL)
+    #define MAX_OP_COUNT 256
+#else
+    #define MAX_OP_COUNT 512
+#endif
 
 // clang-format off
 #define MAX_PERCPU_BUFSIZE (1 << 15)  // set by the kernel as an upper bound
 #define PATH_MAX    4096
-#define MAX_STRING_SIZE    4096       // same as PATH_MAX
+#define MAX_STRING_SIZE    16384      // 与上游一致
 #define MAX_BYTES_ARR_SIZE    4096       // same as PATH_MAX
 #define MAX_BUF_READ_SIZE    4096
 #define ARGS_BUF_SIZE       32000
