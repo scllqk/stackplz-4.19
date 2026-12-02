@@ -494,9 +494,23 @@ func (this *SyscallConfig) Parse_FileConfig(config *SyscallFileConfig) (err erro
 		}
 		point := &SyscallPoint{point_config.Nr, point_config.Name, a_point_args, b_point_args}
 		this.PointArgs = append(this.PointArgs, point)
+		// 配置文件定义的 syscall 点同样要进白名单，否则 BPF 侧按 whitelist 过滤时一条都放不进来
+		if !this.HasWhitelistNr(point.Nr) {
+			this.SysWhitelist = append(this.SysWhitelist, point.Nr)
+		}
 	}
 
 	return nil
+}
+
+// HasWhitelistNr 判断 nr 是否已在白名单里（配置文件和 -s 可能重复指定同一 syscall）
+func (this *SyscallConfig) HasWhitelistNr(nr uint32) bool {
+	for _, v := range this.SysWhitelist {
+		if v == nr {
+			return true
+		}
+	}
+	return false
 }
 
 func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
