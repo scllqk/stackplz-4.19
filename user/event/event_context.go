@@ -306,7 +306,7 @@ func (this *ContextEvent) ParseContextStack() (err error) {
         opt.ShowPC = this.mconf.ShowPC
         if this.mconf.JavaStack {
         	// StackPlzV2：AndroidUnwinder + RemoteMaps + DexFiles，可解析 ART/Java 帧
-        	this.Stackinfo = ParseStackV2(this.Pid, opt, this.UnwindBuffer)
+        	this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)
         } else {
         	this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
         }

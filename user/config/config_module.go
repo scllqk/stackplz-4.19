@@ -696,6 +696,8 @@ type ModuleConfig struct {
 	AutoResume bool
 	// FullTName 关闭默认线程名黑名单
 	FullTName bool
+	// JavaStack 启用 Java 栈（走 StackPlzV2）
+	JavaStack bool
 	// MaxStage 诊断用：BPF 侧执行到该 stage 号就提前返回（0=不限制）
 	MaxStage int
 
@@ -753,6 +755,7 @@ func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
 
 	this.AutoResume = gconfig.AutoResume
 	this.FullTName = gconfig.FullTName
+	this.JavaStack = gconfig.JavaStack
 	this.MaxOp = gconfig.MaxOp
 	this.Buffer = gconfig.Buffer
 	this.UnwindStack = gconfig.UnwindStack
