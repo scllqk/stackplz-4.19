@@ -450,11 +450,18 @@ func runFunc(command *cobra.Command, args []string) {
 		os.Exit(0)
 	}
 	mconfig.SyscallMode = gconfig.SyscallMode
-	// 上游 stackplz 只有 raw_tracepoint（src/syscall.c 里没有 kprobe section），
-	// kprobe 模式是本仓库额外加的。实测本内核下 kprobe 程序的验证器开销爆炸
-	// （close 150s 未收敛、openat 35s 才加载完），因此显式使用时要提醒。
-	if mconfig.SyscallMode == "kprobe" {
-		mconfig.GetLogger().Printf("WARN: --syscall-mode kprobe 在本内核上验证器极慢（实测 35s~150s+ 才加载），推荐 raw")
+	// kprobe 模式已停用：它没有任何 raw_tracepoint 不具备的能力
+	// （六个参数、exit 侧 raw 都有），却会让 BPF 验证器爆炸
+	// （实测 close 150s 未收敛、openat 35s 才加载完）。
+	// 上游 stackplz 本身也只有 raw_tracepoint（src/syscall.c 无 kprobe section）。
+	// 为兼容旧脚本，显式传 kprobe 时自动退回 raw 并告警。
+	if mconfig.SyscallMode != "raw" {
+		if mconfig.SyscallMode == "kprobe" {
+			mconfig.GetLogger().Printf("WARN: kprobe 模式已停用（无独有能力且验证器开销爆炸），自动改用 raw_tracepoint")
+		} else {
+			mconfig.GetLogger().Printf("WARN: 未知 syscall-mode=%q，回退到 raw_tracepoint", mconfig.SyscallMode)
+		}
+		mconfig.SyscallMode = "raw"
 	}
 	mconfig.ProbeOnly = gconfig.ProbeOnly
 	mconfig.NoUserRead = gconfig.NoUserRead
