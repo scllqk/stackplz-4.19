@@ -82,15 +82,18 @@ static __always_inline u32 probe_stack_warp(struct pt_regs* ctx, u32 point_key) 
     }
 
     events_perf_submit(&p, UPROBE_ENTER);
-    // if (filter->signal > 0) {
-    //     bpf_send_signal(filter->signal);
-    // }
-    // if (filter->tsignal > 0) {
-    //     bpf_send_signal_thread(filter->tsignal);
-    // }
-    // if (point_args->signal > 0) {
-    //     bpf_send_signal_thread(point_args->signal);
-    // }
+    /* 对齐上游：--kill / --tkill 在命中 uprobe 后向进程/线程发送信号。
+     * 移植时被整段注释掉（当时怀疑验证器），实测内核 4.19 支持
+     * BPF_FUNC_send_signal(109) / send_signal_thread(117)，恢复。 */
+    if (filter->signal > 0) {
+        bpf_send_signal(filter->signal);
+    }
+    if (filter->tsignal > 0) {
+        bpf_send_signal_thread(filter->tsignal);
+    }
+    if (point_args->signal > 0) {
+        bpf_send_signal_thread(point_args->signal);
+    }
     return 0;
 }
 
