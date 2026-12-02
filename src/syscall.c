@@ -154,6 +154,16 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
         mystic_stat_inc(MYSTIC_STAT_ENTER_SKIP);
         return 0;
     }
+    {
+        /* 诊断：把「实际写入的记录条数」和「用掉的 op 数」带出来
+         *   打印为 stats-ctx 的 x8= 与 p0= */
+        u32 dk = 0;
+        struct mystic_stats *d = bpf_map_lookup_elem(&stats_map, &dk);
+        if (d) {
+            d->last_nr8 = (u64)p->event->context.argnum;
+            d->last_p0  = (u64)op_ctx->op_key_index;
+        }
+    }
     STAGE(9);
     mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(p, SYSCALL_ENTER);
