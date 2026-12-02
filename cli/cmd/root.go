@@ -200,6 +200,11 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	// 获取一次 后面用得到 免去重复获取
 	exec_path = path.Dir(exec_path)
 	gconfig.ExecPath = exec_path
+	if gconfig.SdkInt == 0 {
+		gconfig.SdkInt = GetSdkInt()
+	}
+	// Android 10 及以下用独立编译的 libstackplz10.so（与 android14 版本 ABI 不兼容）
+	pickLibForSdk(exec_path, logger)
 	_, err = os.Stat(exec_path + "/" + "preload_libs")
 	var has_restore bool = false
 	if err != nil {
@@ -729,6 +734,7 @@ func init() {
 	cobra.EnablePrefixMatching = false
 	// 考虑到外部库更新 每个版本首次运行前 都应该执行一次
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Prepare, "prepare", false, "prepare libs")
+	rootCmd.PersistentFlags().Uint32Var(&gconfig.SdkInt, "sdk-int", 0, "android os sdk int, optional")
 	rootCmd.PersistentFlags().BoolVar(&scanOffsets, "scan-offsets", false, "scan task_struct offsets on the running kernel and exit")
 	// 过滤设定
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Name, "name", "n", "", "must set uid or package name")
@@ -836,4 +842,41 @@ func FindPidsByUid(uid uint32) []uint32 {
 		}
 	}
 	return pid_list
+}
+
+// GetSdkInt 读取目标设备 API level，读不到时按 29 处理（与上游一致）
+func GetSdkInt() uint32 {
+	var sdk_int uint32 = 29
+	content, err := util.RunCommand("getprop", "ro.build.version.sdk")
+	if err != nil || len(content) == 0 {
+		return sdk_int
+	}
+	value, err := strconv.Atoi(strings.TrimSpace(string(content)))
+	if err != nil {
+		return sdk_int
+	}
+	return uint32(value)
+}
+
+// pickLibForSdk 按 sdk 选择解栈库：<=29 用 libstackplz10.so，否则用 libstackplz.so。
+// libstackplz10.so 不存在时给出明确告警（不静默用错库）。
+func pickLibForSdk(exec_path string, logger *log.Logger) {
+	lib_dir := exec_path + "/preload_libs"
+	target := lib_dir + "/libstackplz.so"
+	if gconfig.SdkInt > 29 {
+		return
+	}
+	alt := lib_dir + "/libstackplz10.so"
+	if _, err := os.Stat(alt); err != nil {
+		logger.Printf("警告: sdk-int=%d 需要 libstackplz10.so，但包内只有 android14 版本；解栈可能不可用", gconfig.SdkInt)
+		return
+	}
+	data, err := os.ReadFile(alt)
+	if err != nil {
+		logger.Printf("警告: 读取 libstackplz10.so 失败: %v", err)
+		return
+	}
+	if err := os.WriteFile(target, data, 0644); err != nil {
+		logger.Printf("警告: 切换 libstackplz10.so 失败: %v", err)
+	}
 }

@@ -41,6 +41,18 @@ func (this *FlagsConfig) Parse(value int32) string {
 
 }
 
+var AccessFlags []*FlagOp = []*FlagOp{
+	{"F_OK", int32(0x0)},
+	{"X_OK", int32(0x1)},
+	{"W_OK", int32(0x2)},
+	{"R_OK", int32(0x4)},
+}
+
+var InotifyFlags []*FlagOp = []*FlagOp{
+	{"IN_CLOEXEC", int32(02000000)},
+	{"IN_NONBLOCK", int32(00004000)},
+}
+
 var PermissionFlags []*FlagOp = []*FlagOp{
 	{"S_IFMT", int32(00170000)},
 	{"S_IFSOCK", int32(0140000)},
@@ -187,16 +199,22 @@ var StatxFlags []*FlagOp = []*FlagOp{
 	{"AT_RECURSIVE", int32(0x8000)},
 }
 
-var MapFlagsConfig = &FlagsConfig{"map", FORMAT_HEX, MapFlags}
+var MapFlagsConfig = &FlagsConfig{"mmap", FORMAT_HEX, MapFlags}
 var FileFlagsConfig = &FlagsConfig{"file", FORMAT_HEX, FileFlags}
 var ProtFlagsConfig = &FlagsConfig{"prot", FORMAT_HEX, ProtFlags}
 var FcntlFlagsConfig = &FlagsConfig{"stat", FORMAT_HEX, FcntlFlags}
 var StatxFlagsConfig = &FlagsConfig{"statx", FORMAT_HEX, StatxFlags}
 var UnlinkFlagsConfig = &FlagsConfig{"unlink", FORMAT_HEX, UnlinkFlags}
-var MreapFlagsConfig = &FlagsConfig{"mreap", FORMAT_HEX, MreapFlags}
+var MreapFlagsConfig = &FlagsConfig{"mremap", FORMAT_HEX, MreapFlags}
 var MsgFlagsConfig = &FlagsConfig{"msg", FORMAT_HEX, MsgFlags}
 var SocketFlagsConfig = &FlagsConfig{"socket", FORMAT_HEX, SocketFlags}
 var PermissionFlagsConfig = &FlagsConfig{"permission", FORMAT_OCT, PermissionFlags}
+var AccessFlagsConfig = &FlagsConfig{"access", FORMAT_HEX, AccessFlags}
+var InotifyFlagsConfig = &FlagsConfig{"inotify", FORMAT_HEX, InotifyFlags}
+
+// 旧拼写别名，避免已有配置失效
+var MapFlagsConfigAlias = &FlagsConfig{"map", FORMAT_HEX, MapFlags}
+var MreapFlagsConfigAlias = &FlagsConfig{"mreap", FORMAT_HEX, MreapFlags}
 
 func RegisterFlagsConfig(type_index, parent_index uint32, flags_config *FlagsConfig) IArgType {
 	p := GetArgType(parent_index)
@@ -240,4 +258,9 @@ func init() {
 	RegisterFlagsConfig(INT_SOCKET_FLAGS, INT, SocketFlagsConfig)
 	RegisterFlagsConfig(INT_FILE_FLAGS, INT, FileFlagsConfig)
 	RegisterFlagsConfig(INT16_PERM_FLAGS, INT16, PermissionFlagsConfig)
+	RegisterFlagsConfig(INT_ACCESS_FLAGS, INT, AccessFlagsConfig)
+	RegisterFlagsConfig(INT_INOTIFY_FLAGS, INT, InotifyFlagsConfig)
+	RegisterFlagsConfig(INT_MMAP_FLAGS, INT, MapFlagsConfig)
+	RegisterFlagsConfig(INT_MREMAP_FLAGS, INT, MreapFlagsConfig)
+	RegisterFlagsConfig(INT_PROT_FLAGS, INT, ProtFlagsConfig)
 }
