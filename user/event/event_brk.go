@@ -120,9 +120,6 @@ func (this *BrkEvent) ParseContextStack() {
             return
         }
         opt := &UnwindOption{}
-        opt.Abi = this.UnwindBuffer.Abi
-        opt.StackSize = this.UnwindBuffer.StackSize
-        opt.DynSize = this.UnwindBuffer.DynSize
         opt.RegMask = (1 << 33) - 1
         opt.ShowPC = this.mconf.ShowPC
         this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)

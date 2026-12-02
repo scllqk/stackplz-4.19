@@ -706,7 +706,6 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&gconfig.AutoResume, "auto", false, "auto resume when use --kill SIGSTOP")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.FullTName, "full-tname", false, "disable default thread name black list")
 	rootCmd.PersistentFlags().StringArrayVar(&gconfig.LibraryDirs, "libdirs", []string{}, "lib dirs, library directory path or apk path")
-	rootCmd.PersistentFlags().BoolVar(&gconfig.JavaStack, "jstack", false, "parse java stack via StackPlzV2 (ART frames)")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Rpc, "rpc", false, "enable rpc")
 	rootCmd.PersistentFlags().StringVar(&gconfig.RpcPath, "rpc-path", "127.0.0.1:41718", "rpc path, default 127.0.0.1:41718")
 	// 硬件断点设定

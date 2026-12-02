@@ -23,15 +23,9 @@ type LibArg struct {
     DynSize   uint64
 }
 
-// UnwindOption 必须与 libstackplz.so 里 unwinddaemon::UnwindOption 逐字段对齐：
-//   struct UnwindOption { uint64_t abi, stack_size, dyn_size, reg_mask; bool show_pc; };
-// 旧版（只有 RegMask/ShowPC）会把 RegMask 塞进 abi，解出 #00 pc 0 <unknown>。
 type UnwindOption struct {
-	Abi       uint64
-	StackSize uint64
-	DynSize   uint64
-	RegMask   uint64
-	ShowPC    bool
+    RegMask uint64
+    ShowPC  bool
 }
 
 type UnwindBuf struct {
@@ -299,22 +293,9 @@ func (this *ContextEvent) ParseContextStack() (err error) {
             return nil
         }
         opt := &UnwindOption{}
-        opt.Abi = this.UnwindBuffer.Abi
-        opt.StackSize = this.UnwindBuffer.StackSize
-        opt.DynSize = this.UnwindBuffer.DynSize
         opt.RegMask = (1 << 33) - 1
         opt.ShowPC = this.mconf.ShowPC
-        if this.mconf.Debug {
-        	this.logger.Printf("unwind-opt: abi=%d stack_size=%d dyn=%d data_len=%d sp=0x%x pc=0x%x lr=0x%x",
-        		opt.Abi, opt.StackSize, opt.DynSize, len(this.UnwindBuffer.Data),
-        		this.UnwindBuffer.Regs[31], this.UnwindBuffer.Regs[32], this.UnwindBuffer.Regs[30])
-        }
-        if this.mconf.JavaStack {
-        	// StackPlzV2：AndroidUnwinder + RemoteMaps + DexFiles，可解析 ART/Java 帧
-        	this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)
-        } else {
-        	this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
-        }
+        this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
     } else if this.rec.ExtraOptions.ShowRegs {
         err = this.RegsBuffer.ParseContext(this.buf)
         if err != nil {
