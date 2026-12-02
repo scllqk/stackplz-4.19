@@ -85,8 +85,17 @@ static __always_inline buf_t *get_buf(int idx)
  *     最后再写回 event->buf_off。
  */
 
+#ifndef DIAG_TRIVIAL_CALLEE
+#define DIAG_TRIVIAL_CALLEE 1
+#endif
+
 static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
+#if DIAG_TRIVIAL_CALLEE
+    /* 只验证「BPF->BPF 调用本身」：不碰栈、不碰 map */
+    (void)event; (void)ptr; (void)size; (void)index;
+    return 0;
+#endif
     // 来源是调用方的栈变量（sysno/lr/sp/pc 等内核地址），必须走内核读
     if (size == 0 || size > MAX_ELEMENT_SIZE)
         return 0;
