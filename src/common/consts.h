@@ -13,7 +13,10 @@
 #if defined(__MODULE_STACK)
     #define MAX_OP_COUNT 64
 #elif defined(__MODULE_SYSCALL)
-    #define MAX_OP_COUNT 256
+    /* 真循环下程序体积不是问题，但验证器要模拟循环，256 次迭代会让退出侧程序
+     * 撞上 BPF_COMPLEXITY_LIMIT_INSNS(1M) 处理预算；128 实测可加载且覆盖
+     * execve 的 argv+envp（约 40 次迭代）。 */
+    #define MAX_OP_COUNT 128
 #else
     #define MAX_OP_COUNT 512
 #endif
