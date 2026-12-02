@@ -119,7 +119,7 @@ func (this *PerfBRK) runBreakpoint() error {
 	// bit0 disabled | bit4 exclude_user | bit5 exclude_kernel | bit6 exclude_hv
 	// 内核地址断点必须反过来：exclude_kernel 会让内核态命中永远不触发，
 	// 用户地址断点则相反要排除内核侧（否则同一 VA 的内核访问也会命中）。
-	bits := uint32(1<<0 | 1<<6)
+	bits := uint64(1<<0 | 1<<6)
 	if this.mconf.BrkKernel {
 		bits |= 1 << 4
 	} else {
