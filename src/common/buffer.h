@@ -78,7 +78,7 @@ static __always_inline buf_t *get_buf(int idx)
  *     实测推翻：kernel/bpf/verifier.c:11396 有 jit_subprogs()，它会把
  *     BPF_PSEUDO_CALL 的 imm 改写成 func[n]->bpf_func - __bpf_call_base，
  *     再重跑一次 JIT，子程序调用是通的。全内联反而把 read_args 撑到验证器
- *     无法完成状态推导，所以这里改回 __noinline，让验证器按子程序分别验；
+ *     无法完成状态推导，所以这里改回 __always_inline，让验证器按子程序分别验；
  *  2. 内联后对 event->buf_off 的重复读取会让验证器丢掉边界信息，
  *     表现为 "unbounded memory access"。因此统一做法是：
  *     先把偏移取进局部变量、对局部值做一次判界，之后所有访问都用局部值，
@@ -86,10 +86,10 @@ static __always_inline buf_t *get_buf(int idx)
  */
 
 #ifndef DIAG_TRIVIAL_CALLEE
-#define DIAG_TRIVIAL_CALLEE 4
+#define DIAG_TRIVIAL_CALLEE 0
 #endif
 
-static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
 #if DIAG_TRIVIAL_CALLEE == 1
     /* 1：只验证调用本身，不碰栈、不碰 map */
@@ -148,7 +148,7 @@ static __noinline int save_to_submit_buf(event_data_t *event, void *ptr, u32 siz
     return 1;
 }
 
-static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
+static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... bytes ... ]
 
@@ -190,7 +190,7 @@ static __noinline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size
 #define MAX_STR_ARR_ELEM      128
 #define __user
 
-static __noinline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
+static __always_inline int save_str_arr_to_buf(event_data_t *event, const char __user *const __user *ptr, u8 index)
 {
     // Data saved to submit buf: [index][string count][str1 size][str1]...
 
@@ -242,7 +242,7 @@ out:
     return 1;
 }
 
-static __noinline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
+static __always_inline int save_str_to_buf(event_data_t *event, void *ptr, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... string ... ]
 
