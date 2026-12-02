@@ -46,12 +46,22 @@ func (this *SyscallPoint) GetExitConfig() SyscallPointOpKeyConfig {
 	return config
 }
 
-func (this *SyscallPoint) ParseEnterPoint(buf *bytes.Buffer) string {
+func (this *SyscallPoint) ParseEnterPoint(buf *bytes.Buffer) (out string) {
 	var results []string
+	// 参数流是内核按「每参数 1 条 reg 记录 + 可选 1 条 payload 记录」写的。
+	// 任何一条缺失都只应影响这一条事件的可读性，绝不能 panic 掉整个工具
+	// （实测短包会让 Go 直接退出，BPF 侧计数器却一切正常，极难定位）。
+	defer func() {
+		if r := recover(); r != nil {
+			results = append(results, fmt.Sprintf("<parse-incomplete:%v>", r))
+			out = "(" + strings.Join(results, ", ") + ")"
+		}
+	}()
 	for _, point_arg := range this.EnterPointArgs {
 		var ptr argtype.Arg_reg
 		if err := binary.Read(buf, binary.LittleEndian, &ptr); err != nil {
-			panic(err)
+			results = append(results, fmt.Sprintf("%s=<eof>", point_arg.Name))
+			break
 		}
 		arg_fmt := point_arg.Parse(ptr.Address, buf, EBPF_SYS_ENTER)
 		results = append(results, fmt.Sprintf("%s=%s", point_arg.Name, arg_fmt))
