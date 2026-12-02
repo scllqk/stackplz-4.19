@@ -786,7 +786,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&gconfig.SyscallMode, "syscall-mode", "raw", "how to hook syscalls: raw (raw_tracepoint, default; fast) or kprobe (per-syscall; VERY slow to load on this kernel)")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Color, "color", false, "enable color for log file")
 	rootCmd.PersistentFlags().BoolVarP(&gconfig.FmtJson, "json", "j", false, "log event as json format")
-	rootCmd.PersistentFlags().StringVarP(&gconfig.LogFile, "out", "o", "stackplz_tmp.log", "save the log to file")
+	rootCmd.PersistentFlags().StringVarP(&gconfig.LogFile, "out", "o", "", "save the log to file")
 	// 适合收集大量数据 减少数据丢失
 	rootCmd.PersistentFlags().StringVar(&gconfig.DumpFile, "dump", "", "save perf data to file")
 	rootCmd.PersistentFlags().StringVar(&gconfig.ParseFile, "parse", "", "parse perf data as json or readable format")
