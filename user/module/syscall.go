@@ -434,8 +434,9 @@ func (this *MSyscall) update_sysenter_point_args() {
             if i >= 4 {
                 break
             }
-            util.Kmsgf("point[%d] name=%s nr=%d enter_args=%d exit_args=%d",
-                i, sp.Name, sp.Nr, len(sp.EnterPointArgs), len(sp.ExitPointArgs))
+            util.Kmsgf("point[%d] name=%s nr=%d enter_args=%d exit_args=%d enter_ops=%d exit_ops=%d",
+                i, sp.Name, sp.Nr, len(sp.EnterPointArgs), len(sp.ExitPointArgs),
+                sp.GetEnterConfig().OpCount, sp.GetExitConfig().OpCount)
         }
     }
 }

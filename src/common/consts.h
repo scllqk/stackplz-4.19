@@ -10,10 +10,13 @@
 
 /* 与上游一致：按模块分档。syscall 需要 256（execve 的 argv/envp 数组很吃 op），
  * stack 64。全内联后程序体变大，但实测本内核可以接受。 */
+/* 上游靠"dispatch_op 是独立子程序"把 256 个 op 的开销压住；本内核子程序内调
+ * helper 会硬挂，只能全内联，程序体随 MAX_OP_COUNT 线性膨胀：
+ * 256 时退出侧程序超限（BPF program is too large），64 可以正常加载。 */
 #if defined(__MODULE_STACK)
     #define MAX_OP_COUNT 64
 #elif defined(__MODULE_SYSCALL)
-    #define MAX_OP_COUNT 256
+    #define MAX_OP_COUNT 64
 #else
     #define MAX_OP_COUNT 512
 #endif
