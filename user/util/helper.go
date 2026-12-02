@@ -229,35 +229,36 @@ func ParseSignal(signal string) uint32 {
 }
 
 func ParseReg(pid uint32, value uint64) (string, error) {
-	info := "UNKNOWN"
-	// 直接读取maps信息 计算value在什么地方 用于定位跳转目的地
 	content, err := ReadMapsByPid(pid)
 	if err != nil {
-		return info, fmt.Errorf("Error when opening file:%v", err)
+		return "UNKNOWN", fmt.Errorf("Error when opening file:%v", err)
 	}
-	var (
-		seg_start  uint64
-		seg_end    uint64
-		permission string
-		seg_offset uint64
-		device     string
-		inode      uint64
-		seg_path   string
-	)
+	// 用字段切分而不是 fmt.Fscanf：真机 maps 里 inode 可能超出 int 范围、
+	// 匿名段没有路径，Fscanf 会整行解析失败导致一律返回 UNKNOWN。
 	for _, line := range strings.Split(content, "\n") {
-		reader := strings.NewReader(line)
-		n, err := fmt.Fscanf(reader, "%x-%x %s %x %s %d %s", &seg_start, &seg_end, &permission, &seg_offset, &device, &inode, &seg_path)
-		if err == nil && n == 7 {
-			if value >= seg_start && value < seg_end {
-				offset := seg_offset + (value - seg_start)
-				parts := strings.Split(seg_path, "/")
-				seg_name := parts[len(parts)-1]
-				info = fmt.Sprintf("%s + 0x%x", seg_name, offset)
-				break
-			}
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			continue
 		}
+		rng := strings.SplitN(fields[0], "-", 2)
+		if len(rng) != 2 {
+			continue
+		}
+		seg_start, err1 := strconv.ParseUint(rng[0], 16, 64)
+		seg_end, err2 := strconv.ParseUint(rng[1], 16, 64)
+		if err1 != nil || err2 != nil || value < seg_start || value >= seg_end {
+			continue
+		}
+		seg_offset, _ := strconv.ParseUint(fields[2], 16, 64)
+		offset := seg_offset + (value - seg_start)
+		seg_path := strings.Join(fields[5:], " ")
+		if seg_path == "" {
+			return fmt.Sprintf("[anon] + 0x%x", offset), nil
+		}
+		parts := strings.Split(seg_path, "/")
+		return fmt.Sprintf("%s + 0x%x", parts[len(parts)-1], offset), nil
 	}
-	return info, err
+	return "UNKNOWN", nil
 }
 
 func B2STrim(src []byte) string {
