@@ -304,6 +304,11 @@ func (this *ContextEvent) ParseContextStack() (err error) {
         opt.DynSize = this.UnwindBuffer.DynSize
         opt.RegMask = (1 << 33) - 1
         opt.ShowPC = this.mconf.ShowPC
+        if this.mconf.Debug {
+        	this.logger.Printf("unwind-opt: abi=%d stack_size=%d dyn=%d data_len=%d sp=0x%x pc=0x%x lr=0x%x",
+        		opt.Abi, opt.StackSize, opt.DynSize, len(this.UnwindBuffer.Data),
+        		this.UnwindBuffer.Regs[31], this.UnwindBuffer.Regs[32], this.UnwindBuffer.Regs[30])
+        }
         if this.mconf.JavaStack {
         	// StackPlzV2：AndroidUnwinder + RemoteMaps + DexFiles，可解析 ART/Java 帧
         	this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)
