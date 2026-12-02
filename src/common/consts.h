@@ -18,7 +18,8 @@
      * execve 的 argv+envp（约 40 次迭代）。 */
     #define MAX_OP_COUNT 128
 #else
-    #define MAX_OP_COUNT 512
+    /* uprobe 等模块：参数很少，512 在真循环下会让验证器模拟到卡死，64 足够。 */
+    #define MAX_OP_COUNT 64
 #endif
 
 // clang-format off
