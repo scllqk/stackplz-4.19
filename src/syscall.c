@@ -42,8 +42,7 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
             dbg->last_ksy = (u64)rrc;      /* 打印为 ksy= */
             dbg->last_nr8 = (u64)(u32)cn;  /* 打印为 x8=  */
         }
-        /* 诊断：临时只统计 34/35，确认 BPF 是否真的看到这两个调用号 */
-        if (sysno == 34 || sysno == 35) mystic_stat_inc(MYSTIC_STAT_ENTER_OPENAT);
+        if (sysno == 56) mystic_stat_inc(MYSTIC_STAT_ENTER_OPENAT);
     }
 
     // 先根据调用号确定有没有对应的参数获取方案 没有直接结束

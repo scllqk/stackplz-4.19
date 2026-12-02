@@ -38,21 +38,22 @@ SEC("raw_tracepoint/sys_exit")
 
 ---
 
-## 未决问题：nr 34/35（mkdirat/unlinkat）无事件
+## 已结案：nr 34/35（mkdirat/unlinkat）"无事件"是启动竞态
 
-**现象**（实测）：
-- `--syscall mkdirat,unlinkat,openat` → 日志 `whitelist:[34 35 56]`、`count:3`
-- 回读 `sysenter_point_args`：`nr=34/35/56 found=true`（三条都在内核 map 里）
-- 但事件只有 openat（5343 条），mkdirat/unlinkat **0 条**，`enter_no_point` 大量增长
-- 内核侧独立验证：tracefs kprobe `__arm64_sys_unlinkat` 在同一次 `rm` 中命中 10 次 → **内核确实在调用**
+**一度以为的 bug**：`--syscall mkdirat,unlinkat,openat` 只出 openat，另两个 0 条。
 
-**已排除**：
-- 不是 `--syscall` 重复传参（单值 flag，重复只保留最后一个）——已改用逗号形式重测
-- 不是 map 容量/回读问题（`found=true`）
-- 不是内核不支持（tracefs 直接命中）
+**排查过程（逐步排除）**：
+1. `--syscall` 是单值 flag，重复传只保留最后一个 → 改用逗号形式，无效，排除
+2. Go 侧回读 `sysenter_point_args`：`nr=34/35/56 found=true` → map 里有，排除写入失败
+3. BPF 侧临时把 `openat_seen` 改成只统计 34/35 → 前 10 次、20 次流量都是 0
+4. 放大到 100 次 → 出 **33 条**，且事件里的文件名从 `xd_67` 开始 → **前 67 次全丢**
 
-**待确认**（构建中）：BPF 里把 `openat_seen` 计数扩展到 34/35，确认 BPF 程序是否真的看到这两个调用号：
-- 若 `openat_seen>0` → 说明看到了但仍查不到 point，需查 map 实例/键类型
-- 若 `openat_seen==0` → 说明事件在进入 sys_enter_body 前就被过滤，需查 should_trace
+**根因**：工具从启动到真正开始抓事件需要 **~5.25s**（程序加载+验证+attach+map 写入）。
+就绪标记是 `SyscallMod  module started successfully`，而更早出现的 `hook syscall count:1`
+**不代表已 attach**（它在 programs loaded 阶段就打出来了，误导性很强）。
 
-**注**：`--syscall all` 为 0 事件属预期（TRACE_ALL 需要 -w 提供参数方案）。
+**修正后的实测**（等 `module started successfully` 再放流量）：
+- `mkdirat=40`、`unlinkat=20`，`point_hit=60 / enter_submitted=60` → 两个 syscall 均正常
+- 其中 `unlinkat(..., flags=512)` 正是 `rmdir` 的 `AT_REMOVEDIR`，语义正确
+
+**给使用者的结论**：压测脚本必须以 `module started successfully` 为同步点；以固定 sleep 3s 起步会漏事件。
