@@ -116,6 +116,16 @@ func (this *PerfBRK) runBreakpoint() error {
 		sampleStack = 8192
 	}
 
+	// bit0 disabled | bit4 exclude_user | bit5 exclude_kernel | bit6 exclude_hv
+	// 内核地址断点必须反过来：exclude_kernel 会让内核态命中永远不触发，
+	// 用户地址断点则相反要排除内核侧（否则同一 VA 的内核访问也会命中）。
+	bits := uint32(1<<0 | 1<<6)
+	if this.mconf.BrkKernel {
+		bits |= 1 << 4
+	} else {
+		bits |= 1 << 5
+	}
+
 	attr := unix.PerfEventAttr{
 		Type:              unix.PERF_TYPE_BREAKPOINT,
 		Size:              uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
@@ -127,8 +137,7 @@ func (this *PerfBRK) runBreakpoint() error {
 		Sample_regs_user:  regMask,
 		Sample_stack_user: sampleStack,
 		Wakeup:            1,
-		// bit0 disabled | bit5 exclude_kernel | bit6 exclude_hv
-		Bits: 1<<0 | 1<<5 | 1<<6,
+		Bits:              bits,
 	}
 
 	fd, err := unix.PerfEventOpen(&attr, pid, -1, -1, 0)

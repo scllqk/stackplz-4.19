@@ -46,13 +46,104 @@ su
 chmod +x /data/local/tmp/stackplz
 ```
 
-2. 每次使用新版本时需要释放库文件，请使用下面的命令
+2. 每次使用新版本时需要释放库文件（会同时释放 `libstackplz.so` 和 `libstackplz10.so`），请使用下面的命令
 
 ```bash
 cd /data/local/tmp && ./stackplz --prepare
 ```
 
-3. 命令示意
+## 2. 选项说明
+
+共 59 个选项（`./stackplz --help` 可查看完整列表）：
+
+| 选项 | 简写 | 默认 | 说明 |
+| :- | :- | :- | :- |
+| `--prepare` |  | `false` | prepare libs |
+| `--sdk-int` |  | `0` | android os sdk int, optional |
+| `--name` | `-n` | 空 | must set uid or package name |
+| `--uid` | `-u` | 空 | uid white list |
+| `--pid` | `-p` | 空 | pid white list |
+| `--tid` | `-t` | 空 | tid white list |
+| `--no-uid` |  | 空 | uid black list |
+| `--no-pid` |  | 空 | pid black list |
+| `--no-tid` |  | 空 | tid black list |
+| `--tname` |  | 空 | thread name white list |
+| `--no-tname` |  | 空 | thread name black list |
+| `--filter` | `-f` | 空 | arg filter rule |
+| `--kill` |  | 空 | send signal when hit uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/... |
+| `--tkill` |  | 空 | send signal to thread when hit uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/... |
+| `--auto` |  | `false` | auto resume when use --kill SIGSTOP |
+| `--full-tname` |  | `false` | disable default thread name black list |
+| `--libdirs` |  | 空 | lib dirs, library directory path or apk path |
+| `--jstack` |  | `false` | parse java stack via StackPlzV2 (ART frames) |
+| `--rpc` |  | `false` | enable rpc |
+| `--rpc-path` |  | `127.0.0.1:41718` | rpc path, default 127.0.0.1:41718 |
+| `--brk` |  | 空 | set hardware breakpoint address |
+| `--brk-pid` |  | `-1` | set hardware breakpoint pid |
+| `--brk-lib` |  | 空 | as library base address |
+| `--brk-len` |  | `4` | hardware breakpoint length, default 4, support [1, 8] |
+| `--brk-limit` |  | `1000` | auto disable breakpoint after N hits (0 = unlimited) |
+| `--buffer` | `-b` | `8` | perf cache buffer size, default 8M |
+| `--maxop` |  | `64` | max operation count for uprobe, at least 192 for string array |
+| `--mstack` |  | `false` | manual parse stack |
+| `--stack` |  | `false` | enable unwindstack |
+| `--stack-size` |  | `8192` | stack dump size, default 8192 bytes, max 65528 bytes |
+| `--regs` |  | `false` | show regs |
+| `--getoff` |  | `false` | try get pc and lr offset |
+| `--debug` | `-d` | `false` | enable debug logging |
+| `--quiet` | `-q` | `false` | wont logging to terminal when used |
+| `--proc` |  | `false` | track process events (fork/mmap/exit) for every process; heavy, can wedge old kernels |
+| `--no-exit` |  | `false` | do not load/attach syscall exit programs (return values unavailable) |
+| `--no-user-read` |  | `false` | do not read user memory (strings/buffers left empty); required on kernels where bpf_probe_read on user addresses wedges the system |
+| `--max-stage` |  | `0` | diagnostic gate: BPF returns early past this stage number (0 = unlimited); used to bisect the path that wedges the kernel |
+| `--probe-level` |  | `0` | bisect level: 1=filter only, 2=parse args but no submit |
+| `--probe-only` |  | `false` | attach BPF but only count calls (no parsing, no events); for isolating kernel stability |
+| `--syscall-mode` |  | `raw` | how to hook syscalls: raw (raw_tracepoint, default; fast) or kprobe (per-syscall; VERY slow to load on this kernel) |
+| `--color` |  | `false` | enable color for log file |
+| `--json` | `-j` | `false` | log event as json format |
+| `--out` | `-o` | 空 | save the log to file |
+| `--dump` |  | 空 | save perf data to file |
+| `--parse` |  | 空 | parse perf data as json or readable format |
+| `--lib` | `-l` | `libc.so` | lib name or lib full path, default is libc.so |
+| `--point` | `-w` | 空 | hook point config, e.g. strstr+0x0[str,str] write[int,buf:128,int] |
+| `--reg` |  | 空 | get the offset of reg |
+| `--dumpret` |  | `false` | dump ret offset for symbol |
+| `--dumphex` |  | `false` | dump buffer as hex |
+| `--showpc` |  | `false` | show origin pc register value |
+| `--showtime` |  | `false` | show event boot time info |
+| `--showuid` |  | `false` | show process uid info |
+| `--nocheck` |  | `false` | disable check for bpf |
+| `--btf` |  | `false` | declare BTF enabled |
+| `--syscall` | `-s` | 空 | filter syscalls |
+| `--no-syscall` |  | 空 | syscall black list, max 20 |
+| `--config` | `-c` | 空 | hook config file |
+
+### 2.1 参数过滤规则（`-f/--filter`）
+
+过滤规则作用于**参数名**：即 `-w` 表达式里以 `f0`、`f1` 命名的参数（与上游一致），
+未按此命名的参数不受 `-f` 影响。
+
+| 规则 | 示例 | 说明 |
+| :- | :- | :- |
+| w/white | w:/sbin/su | 字符串白名单，过滤以 `/sbin/su` 开头的内容，最多 256 字节 |
+| b/black | b:/sbin/su | 字符串黑名单，过滤以 `/sbin/su` 开头的内容，最多 256 字节 |
+| bx/bufhex | bx:73ea68 | buffer 数据白名单，过滤 16 进制以 `73ea68` 开头的内容，最多比较 8 字节 |
+| eq/equal | eq:0x748a484d2c | 寄存器值白名单，过滤寄存器值等于 `0x748a484d2c` 的内容 |
+
+### 2.2 解栈库与 `--sdk-int`
+
+包内自带两份解栈库：
+
+| 库 | 目标 | 说明 |
+| :- | :- | :- |
+| `preload_libs/libstackplz.so` | Android 11+（API 30+） | 默认使用，NDK r25b + `ANDROID_PLATFORM=android-30` 构建 |
+| `preload_libs/libstackplz10.so` | Android 10 及以下（API ≤ 29） | 以 `ANDROID_PLATFORM=android-29` 单独构建，ABI 与上面不兼容，不能混用 |
+
+`--sdk-int` 为 0 时自动读取 `ro.build.version.sdk`；启动时若 `sdk-int <= 29`，
+会自动把 `libstackplz10.so` 覆盖为 `libstackplz.so` 再注入（`pickLibForSdk`）。
+包里缺少对应库时打印明确告警，不会静默用错库。
+
+## 3. 命令示意
 
 3.1 **追踪syscall**
 
