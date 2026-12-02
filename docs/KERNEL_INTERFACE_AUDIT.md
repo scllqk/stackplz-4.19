@@ -35,3 +35,24 @@ SEC("raw_tracepoint/sys_exit")
 全仓没有 `--syscall-mode` 开关；`grep -r kprobe src/*.c` 只命中 `PROBE_TYPE_KPROBE`（uprobe 模块的类型常量）。
 所以"kprobe 挂 syscall"是本移植仓库额外引入的，未经过上游验证 —— 这正是它会在本内核上验证器爆炸的原因。
 上游 `read_args()` 里也留了注释："增加循环次数的时候 验证器耗时也会增加"。
+
+---
+
+## 未决问题：nr 34/35（mkdirat/unlinkat）无事件
+
+**现象**（实测）：
+- `--syscall mkdirat,unlinkat,openat` → 日志 `whitelist:[34 35 56]`、`count:3`
+- 回读 `sysenter_point_args`：`nr=34/35/56 found=true`（三条都在内核 map 里）
+- 但事件只有 openat（5343 条），mkdirat/unlinkat **0 条**，`enter_no_point` 大量增长
+- 内核侧独立验证：tracefs kprobe `__arm64_sys_unlinkat` 在同一次 `rm` 中命中 10 次 → **内核确实在调用**
+
+**已排除**：
+- 不是 `--syscall` 重复传参（单值 flag，重复只保留最后一个）——已改用逗号形式重测
+- 不是 map 容量/回读问题（`found=true`）
+- 不是内核不支持（tracefs 直接命中）
+
+**待确认**（构建中）：BPF 里把 `openat_seen` 计数扩展到 34/35，确认 BPF 程序是否真的看到这两个调用号：
+- 若 `openat_seen>0` → 说明看到了但仍查不到 point，需查 map 实例/键类型
+- 若 `openat_seen==0` → 说明事件在进入 sys_enter_body 前就被过滤，需查 should_trace
+
+**注**：`--syscall all` 为 0 事件属预期（TRACE_ALL 需要 -w 提供参数方案）。
