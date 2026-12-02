@@ -445,11 +445,15 @@ func (this *SyscallConfig) SetArgFilterRule(arg_filter *[]ArgFilter) {
 }
 
 func (this *SyscallConfig) GetSyscallPointByNR(nr uint32) *SyscallPoint {
-	// 后面加个 map 吧 总感觉这样会比较慢
 	for _, point_arg := range this.PointArgs {
 		if point_arg.Nr == nr {
 			return point_arg
 		}
+	}
+	// --parse 离线回放时没有配置任何 --syscall 点，统一退回全局 aarch64 系统调用表，
+	// 否则回放第一条事件就会 panic: unknown nr。
+	if point := GetSyscallPointByNR(nr); point != nil {
+		return point
 	}
 	panic(fmt.Sprintf("unknown nr:%d", nr))
 }
