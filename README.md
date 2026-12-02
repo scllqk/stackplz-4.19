@@ -143,6 +143,20 @@ cd /data/local/tmp && ./stackplz --prepare
 会自动把 `libstackplz10.so` 覆盖为 `libstackplz.so` 再注入（`pickLibForSdk`）。
 包里缺少对应库时打印明确告警，不会静默用错库。
 
+> 注意：切换是**覆盖式**的——跑过一次 `--sdk-int<=29` 后，目录里的
+> `libstackplz.so` 已变成 10 版本；切回高版本设备前重新 `--prepare` 即可恢复。
+
+本仓库只提供 **arm64** 构建（与上游 Release 一致）。armv7 目标需要另行移植
+aarch32 的 syscall 表与结构体布局，且必须有 32 位设备验证，当前不提供。
+
+### 2.3 内核地址硬件断点
+
+`--brk` 的地址以 `0xffffff` 开头时按内核地址处理（`mconfig.BrkKernel`），
+`perf_event_open` 会以 `exclude_kernel=0` 安装；用户地址断点则相反（排除内核侧）。
+读取内核符号地址需要先 `echo 0 > /proc/sys/kernel/kptr_restrict`（`kptr_restrict=2`
+时连 root 也只能看到 0）。内核函数触发频率通常极高，请务必配合 `--brk-limit`
+并优先选 cold syscall 试点。
+
 ## 3. 命令示意
 
 3.1 **追踪syscall**
