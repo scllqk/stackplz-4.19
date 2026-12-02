@@ -203,8 +203,6 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	if gconfig.SdkInt == 0 {
 		gconfig.SdkInt = GetSdkInt()
 	}
-	// Android 10 及以下用独立编译的 libstackplz10.so（与 android14 版本 ABI 不兼容）
-	pickLibForSdk(exec_path, logger)
 	_, err = os.Stat(exec_path + "/" + "preload_libs")
 	var has_restore bool = false
 	if err != nil {
@@ -231,6 +229,11 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 		fmt.Println("RestoreAssets preload_libs success")
 		os.Exit(0)
 	}
+
+	// Android 10 及以下用独立编译的 libstackplz10.so（与 android14 版本 ABI 不兼容）。
+	// 必须放在 RestoreAssets/--prepare 之后：首次运行时库还没释放到磁盘，
+	// 提前调用会 stat 不到 10 版本而静默跳过换库。
+	pickLibForSdk(exec_path, logger)
 
 	if gconfig.Rpc {
 		fmt.Printf("rpc mode, listen path:%s\n", gconfig.RpcPath)
