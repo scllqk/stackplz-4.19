@@ -28,13 +28,12 @@ const (
 )
 
 // arm64 perf 采样寄存器位（arch/arm64/include/uapi/asm/perf_regs.h）
+// 顺序：x0..x28, x29, LR(x30), SP, PC —— 与 libunwindstack 的 arm64 regset 顺序一致。
+// 必须采全 33 个：只采 pc/sp/lr 时，unwinder 离开 libc 进主程序就会因为
+// x29 等寄存器为 0 而停下（实测：只出 2 帧）。
 const (
-	perfRegX0     = 0
-	perfRegX7     = 7
-	perfRegLR     = 30
-	perfRegSP     = 31
-	perfRegPC     = 32
-	perfRegSample = 11 // x0..x7 + lr + sp + pc，按位升序
+	perfRegLast   = 32
+	perfRegSample = 33
 )
 
 // PerfBRK 在任意地址下硬件执行断点，命中时打印 pc/sp/lr 与调用栈。
@@ -89,14 +88,8 @@ func (this *PerfBRK) runBreakpoint() error {
 	}
 	this.comm = strings.TrimSpace(string(commBuf))
 
-	// x0..x7 + lr + sp + pc
-	var regMask uint64
-	for i := perfRegX0; i <= perfRegX7; i++ {
-		regMask |= 1 << uint(i)
-	}
-	regMask |= 1 << perfRegLR
-	regMask |= 1 << perfRegSP
-	regMask |= 1 << perfRegPC
+	// 采全部 33 个通用寄存器（x0..x30, sp, pc）
+	regMask := uint64(1)<<(perfRegLast+1) - 1
 
 	// 断点类型/长度来自 CLI（--brk addr:x|r|w|rw、--brk-len），未指定按执行断点处理
 	bpType := this.mconf.BrkType
@@ -282,13 +275,13 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 	}
 
 	this.hits++
+	// 采样数组顺序：x0..x28, x29, lr, sp, pc
+	pc := regs[32]
+	sp := regs[31]
+	lr := regs[30]
 	if this.mconf.Debug && this.hits <= 3 {
-		this.logger.Printf("BRK\tsample#%d abi=%d regs[8..10]=%x/%x/%x stack=%d bytes", this.hits, abi, regs[8], regs[9], regs[10], len(stackData))
+		this.logger.Printf("BRK\tsample#%d abi=%d pc=%x sp=%x lr=%x fp=%x stack=%d bytes", this.hits, abi, pc, sp, lr, regs[29], len(stackData))
 	}
-	// 采样数组顺序：x0..x7, lr, sp, pc
-	pc := regs[perfRegSample-1]
-	sp := regs[perfRegSample-2]
-	lr := regs[perfRegSample-3]
 	line := fmt.Sprintf("[%d|%d|%s] brk addr=0x%x pc=0x%x sp=0x%x lr=0x%x",
 		pid, tid, this.comm, ip, pc, sp, lr)
 
@@ -298,20 +291,14 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 		ubuf.Data = stackData
 		ubuf.StackSize = uint64(len(stackData))
 		ubuf.DynSize = uint64(len(stackData))
-		// perf 顺序 → libunwind regset 顺序(x0..x30, sp, pc)
-		for i := 0; i <= perfRegX7; i++ {
-			ubuf.Regs[i] = regs[i]
-		}
-		ubuf.Regs[30] = lr
-		ubuf.Regs[31] = sp
-		ubuf.Regs[32] = pc
-		// RegMask 只标记真正采到的寄存器：x0..x7 + lr(30) + sp(31) + pc(32)，
-		// 否则 unwinder 会把没采到的通用寄存器当成 0 去用。
+		// perf 顺序与 libunwind regset 顺序一致，直接整块拷贝
+		copy(ubuf.Regs[:33], regs[:33])
+		// 33 个寄存器全部有效（perf 与 libunwind 顺序一致）
 		opt := &event.UnwindOption{
 			Abi:       abi,
 			StackSize: ubuf.StackSize,
 			DynSize:   ubuf.DynSize,
-			RegMask:   (1<<8 - 1) | (1 << 30) | (1 << 31) | (1 << 32),
+			RegMask:   (1 << 33) - 1,
 			ShowPC:    this.mconf.ShowPC,
 		}
 		// ParseStack 内部按库能力自动走 V2(远程)/V1(maps)，不依赖部署的是哪个 libstackplz.so
