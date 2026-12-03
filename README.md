@@ -1,12 +1,13 @@
-# stackplz · Mystic 4.19 适配版
+# stackplz · OnePlus 8T（SM8250 / 4.19）适配版
 
 基于 [SeeFlowerX/stackplz](https://github.com/SeeFlowerX/stackplz) 的 eBPF 堆栈追踪工具，
-针对 **OnePlus 8T（SM8250 / kona）上的 `4.19.325-perf-Mystic-Kona-myzanori-OOS-v1.0.65.7+`
-内核** 完成偏移适配与功能补齐，在 Android 14（API 34）上真机验证。
+针对 **OnePlus 8T（SM8250 / kona）上的 `4.19.325-perf-kebab-scllqk+` 内核**
+（基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
+在 Android 14（API 34）上真机验证。
 
 - 当前版本：**v1.1.0**（2026-12-03：数值参数过滤 + gt/lt 语义修正）
 - 发布产物：单个 arm64 可执行文件（约 9.6 MB），BPF 对象与解栈库全部内嵌
-- 目标设备：OnePlus 8T / KB2003 / API 34 / 上述 Mystic 内核（其他 4.19 arm64 内核需重新取偏移）
+- 目标设备：OnePlus 8T / KB2003 / API 34 / `4.19.325-perf-kebab-scllqk+`（其他 4.19 arm64 内核需重新取偏移）
 
 ## 能力与实测状态
 
@@ -242,8 +243,19 @@ tools/         rpc_client.py 等
 docs/          配置文件与构建文档
 ```
 
+## 版本历史
+
+| 版本 | 内容 |
+|---|---|
+| v1.1.0（2026-12-03） | 数值参数过滤（`eq:/gt:/lt:`）+ 修正 gt/lt 语义；16 项真机回归全 PASS |
+| v1.0.0（2026-12-03） | 首个发布版；syscall/栈/uprobe/32 位/IL2CPP/断点/RPC 全量验证 |
+
+> 产物名与 artifact 名（`stackplz-mystic`）是 stackplz 自身的构建命名，与内核改名无关。
+
 ## 致谢
 
 - 上游：[SeeFlowerX/stackplz](https://github.com/SeeFlowerX/stackplz)
 - 解栈库：[SeeFlowerX/unwinddaemon](https://github.com/SeeFlowerX/unwinddaemon)
+- 内核：[scllqk/Mystic-Kernel](https://github.com/scllqk/Mystic-Kernel)（基于 myzanori/Mystic-Kernel 的分支，
+  uname 为 `4.19.325-perf-kebab-scllqk+`）
 - 参考：eCapture、Simpleperf、Tracee、bpftrace
