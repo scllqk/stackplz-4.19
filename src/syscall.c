@@ -111,7 +111,12 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     }
     STAGE(5);
     u64 sp = 0;
-    bpf_probe_read_kernel(&sp, sizeof(sp), &sys_regs->sp);
+    if (filter->is_32bit) {
+        /* compat 进程的 sp 在 regs[13]（r13），pt_regs->sp 为 0 */
+        bpf_probe_read_kernel(&sp, sizeof(sp), &sys_regs->regs[13]);
+    } else {
+        bpf_probe_read_kernel(&sp, sizeof(sp), &sys_regs->sp);
+    }
     save_to_submit_buf(p->event, (void *)&sp, sizeof(u64), 2);
     u64 pc = 0;
     bpf_probe_read_kernel(&pc, sizeof(pc), &sys_regs->pc);
