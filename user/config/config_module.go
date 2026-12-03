@@ -593,14 +593,16 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
 			// 命令行中不指定任何 syscall 那么会认为配置文件中的所有syscall都生效
 			// 这种是用户自定义syscall参数读取方式
 			for _, point_arg := range this.PointArgs {
-				this.SysWhitelist = append(this.SysWhitelist, point_arg.Nr)
+				if !this.HasWhitelistNr(point_arg.Nr) {
+					this.SysWhitelist = append(this.SysWhitelist, point_arg.Nr)
+				}
 			}
 		} else {
 			// 指定了 syscall 则只从预置配置中选取存在的syscall
 			// 这种是使用预置配置
 			for _, syscall_name := range unique_items {
 				for _, point_arg := range this.PointArgs {
-					if point_arg.Name == syscall_name {
+					if point_arg.Name == syscall_name && !this.HasWhitelistNr(point_arg.Nr) {
 						this.SysWhitelist = append(this.SysWhitelist, point_arg.Nr)
 					}
 				}

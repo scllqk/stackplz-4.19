@@ -150,11 +150,21 @@ cd /data/local/tmp && ./stackplz --prepare
 aarch32 的 syscall 表与结构体布局，且必须有 32 位设备验证，当前不提供。
 
 参数类型方面，内置 syscall 表（aarch64 306 条 / aarch32 397 条）与上游逐条一致
-（名称、参数名、参数类型均无差异）。唯一未移植的是上游用于**自定义配置**的三个
-展示类型：`string16`、`il2cpp_string`（UTF-16 / IL2CPP 字符串）和
-`iovec_<reg>`（寄存器化 iovec 数组）。它们依赖上游 BPF 侧的
-`READ_IL2CPP_STRING` / `SAVE_STRING16` op，自带 syscall 表都不使用；
-如需在 `-c` 配置里解析 UTF-16 字符串，请直接用 `buf`/`str` 或自行扩展。
+（名称、参数名、参数类型均无差异），并已补齐上游的 UTF-16 相关类型：
+
+| 类型 | 用法 | 状态 |
+|---|---|---|
+| `string16` / `str16` | `-c` 配置里把参数声明为 UTF-16LE 字符串 | 真机实测（`write` 的 buf 解出 `Hi!`） |
+| `il2cpp_string` | IL2CPP `String*`（内容在对象 +0x14） | 同一 SAVE 路径，偏移按上游实现；未在 Unity 应用上实测 |
+| `string16_array` | UTF-16 字符串数组 | 已注册，未单测 |
+| `iovec_<reg>` | 寄存器化 iovec 数组（如 `iovec_x2`） | 已注册，未单测 |
+
+`--restore-libs` 可把 `preload_libs/` 恢复成包内版本（撤销 `--sdk-int` 的覆盖式换库）。
+
+32 位进程：这台机器的内核是 64 位，ARM32 应用走 compat 路径、调用号与 arm64 不同
+（`write=4`、`openat=322`）。已内置 aarch32 表并在 `-p` 指向 32 位进程时自动切换，
+但**当前实测 compat syscall 未产生事件**（BPF 侧未观察到），因此暂按实验特性对待；
+32 位**内核**（armv7 设备）需要另一份静态偏移表，本仓库不提供。
 
 ### 2.3 内核地址硬件断点
 
