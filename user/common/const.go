@@ -134,8 +134,8 @@ const (
 	SYSCALL_EVENT
 )
 
-// GetRegIndex 寄存器名 -> arm64 regset 下标
-func GetRegIndex(reg string) uint32 {
+// RegNameToIndex 寄存器名 -> arm64 regset 下标（config 包另有同名逻辑，避免 dot-import 冲突）
+func RegNameToIndex(reg string) uint32 {
 	value, ok := RegsNameMap[reg]
 	if !ok {
 		panic("unknown reg name: " + reg)

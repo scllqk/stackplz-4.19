@@ -102,7 +102,7 @@ func r_STRING16_ARRAY() IArgType {
 // R_IOVEC_REG 寄存器化 iovec 数组：寄存器里存 iovec 个数，逐个读取结构
 func R_IOVEC_REG(reg_name string) IArgType {
 	t := syscall.Iovec{}
-	reg_index := GetRegIndex(reg_name)
+	reg_index := RegNameToIndex(reg_name)
 	at := RegisterNew("iovec_"+reg_name, STRUCT)
 	op := BuildReadRegBreakCount(uint64(reg_index))
 	at.AddOp(OPM.AddOp(op))
