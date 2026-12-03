@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strconv"
 	"fmt"
 	"log"
 	. "stackplz/user/common"
@@ -71,6 +72,12 @@ var RegsMagicMap map[string]uint32 = map[string]uint32{
 func GetRegIndex(reg string) uint32 {
 	value, ok := RegsMagicMap[reg]
 	if !ok {
+		// ARM32 兼容：r0..r15（aarch32 表里 buffer 长度用 "r2" 这种名字）
+		if len(reg) >= 2 && reg[0] == 'r' {
+			if n, err := strconv.Atoi(reg[1:]); err == nil && n >= 0 && n <= 15 {
+				return uint32(n)
+			}
+		}
 		panic(fmt.Sprintf("ParseAsReg failed =>%s<=", reg))
 	}
 	return value

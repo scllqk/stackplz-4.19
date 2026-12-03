@@ -138,6 +138,12 @@ const (
 func RegNameToIndex(reg string) uint32 {
 	value, ok := RegsNameMap[reg]
 	if !ok {
+		// ARM32 兼容：r0..r15
+		if len(reg) >= 2 && reg[0] == 'r' {
+			if n, err := strconv.Atoi(reg[1:]); err == nil && n >= 0 && n <= 15 {
+				return uint32(n)
+			}
+		}
 		panic("unknown reg name: " + reg)
 	}
 	return value
