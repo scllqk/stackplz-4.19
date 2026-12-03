@@ -47,6 +47,7 @@ adb shell su -c 'cd /data/local/tmp && ./stackplz -p <pid> -s openat'
 ```bash
 # 按进程 / 包名 / uid / 线程名
 ./stackplz -p 1234 -s openat,write
+./stackplz -p 1234 -s openat --stack        # syscall 事件附带用户态调用栈
 ./stackplz -n com.example.app -s openat
 ./stackplz -u 0 -s openat --stack
 ./stackplz -t 1234 -s openat
@@ -155,7 +156,7 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--uid` / `--pid` / `--tid` | `-u`/`-p`/`-t` | 空 | 白名单 |
 | `--no-uid` / `--no-pid` / `--no-tid` |  | 空 | 黑名单 |
 | `--tname` / `--no-tname` |  | 空 | 线程名白/黑名单 |
-| `--filter` | `-f` | 空 | 参数过滤规则（`w:`/`b:`/`bx:`/`eq:`） |
+| `--filter` | `-f` | 空 | 参数过滤规则（`w:`/`b:`/`eq:`/`gt:`/`lt:`） |
 | `--kill` / `--tkill` |  | 空 | uprobe 命中时给进程/线程发信号（值用信号名，如 `SIGSTOP`） |
 | `--auto` |  | `false` | `--kill SIGSTOP` 后自动恢复 |
 | `--stack` |  | `false` | 解析原生栈 |
@@ -174,8 +175,15 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--config` | `-c` | 空 | 配置文件 |
 | `--out` | `-o` | 空 | 日志文件 |
 
-参数过滤规则作用于参数名（`f0`、`f1`…）：`w:/sbin/su` 前缀白名单、`b:` 前缀黑名单、
-`bx:73ea68` buffer 十六进制前缀、`eq:0x...` 寄存器值相等。
+参数过滤规则作用于参数名（`f0`、`f1`…）：`w:/sbin/su` 字符串前缀白名单、`b:` 字符串前缀黑名单、
+`eq:0x...` / `gt:0x...` / `lt:0x...` 数值比较（等于 / 大于 / 小于）。
+
+- 字符串参数用 `-s "openat:f0"`（f0 = openat 的第一个字符串参数）选择，例如：
+  `-s "openat:f0" -f w:/proc/self/maps`
+- 数值参数（int/uint 等）在**没有字符串参数**的 syscall 上按顺序对应 `f0/f1/...`，
+  例如只看长度在 (0x100000, 0x130000) 的 mprotect：
+  `-s "mprotect:f0.f1" -f gt:0x100000 -f lt:0x130000`
+- 也可以写在配置文件的参数上：`"filter": ["gt:0x100000","lt:0x130000"]`（适用于 `-c` 的任意数值参数）
 
 ## 与上游的差异
 
@@ -185,6 +193,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - 新增 `--restore-libs`、`--force-arch32`
 - 32 位进程自动切表；`sp` 按 compat 规则从 `regs[13]` 读取
 - 修复 `-c` 配置中 `uint_arr + format:hex` 导致的 panic；白名单去重
+- 数值参数支持 `eq:/gt:/lt:` 过滤（mprotect 的 length/prot 可直接筛区间）
 - RPC 断点注册改异步，并继承 `--brk-limit`（避免热点断点拖死设备）
 - 4.19 适配：自写静态偏移布局、raw_tracepoint 取调用号、`bpf_probe_read_user/_kernel`
   按地址空间选择、`bpf_send_signal*` 可用（`--kill/--tkill` 生效）

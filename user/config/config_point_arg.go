@@ -20,6 +20,15 @@ func (this *PointArg) GetTypeName() string {
 	return argtype.GetArgType(this.TypeIndex).GetName()
 }
 
+// isNumericFilterType 数值参数可挂 eq/gt/lt 过滤（C 侧 op_filter_value 比较 reg_value）
+func isNumericFilterType(type_index uint32) bool {
+	switch type_index {
+	case INT, UINT, INT8, UINT8, INT16, UINT16, INT32, UINT32, INT64, UINT64:
+		return true
+	}
+	return false
+}
+
 func (this *PointArg) SetRegIndex(reg_index uint32) {
 	this.RegIndex = reg_index
 }
@@ -127,7 +136,10 @@ func (this *PointArg) GetOpList() []uint32 {
 		op_list = append(op_list, argtype.OPC_MOVE_REG_VALUE.Index)
 	}
 
-	if this.TypeIndex == POINTER {
+	// 指针与数值参数都支持 eq/gt/lt 过滤：
+	// 数值参数上一步已把寄存器值放进 reg_value，op_filter_value 直接用它比较，
+	// 这样 mprotect 的 length/prot 这类 int 参数也能做区间筛选。
+	if this.TypeIndex == POINTER || isNumericFilterType(this.TypeIndex) {
 		for _, v := range this.FilterIndexList {
 			filter_op := argtype.OPC_FILTER_VALUE.NewValue(uint64(v))
 			op_list = append(op_list, filter_op.Index)

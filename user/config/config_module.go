@@ -666,6 +666,28 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
 					str_b_idx += 1
 				}
 			}
+			// 无数名字符串参数时（如 mprotect），f0/f1... 依次对应数值参数，
+			// 支持 -s "mprotect:|f0.f1" -f gt:0x100000 -f lt:0x130000 这种区间过滤。
+			has_string_arg := false
+			for _, point_arg := range point.EnterPointArgs {
+				if point_arg.TypeIndex == STRING {
+					has_string_arg = true
+					break
+				}
+			}
+			if !has_string_arg {
+				num_idx := 0
+				for _, point_arg := range point.EnterPointArgs {
+					if isNumericFilterType(point_arg.TypeIndex) && point_arg.ReadMore() {
+						if num_idx == i {
+							for _, filter_index := range items {
+								point_arg.AddFilterIndex(filter_index)
+							}
+						}
+						num_idx += 1
+					}
+				}
+			}
 		}
 		this.PointArgs = append(this.PointArgs, point)
 		this.SysWhitelist = append(this.SysWhitelist, uint32(point.Nr))
