@@ -212,6 +212,7 @@ typedef struct op_ctx {
     u8 skip_flag;
     u8 match_whitelist;
     u8 match_blacklist;
+    u8 is_32bit;
     u32 loop_index;
     u32 op_key_index;
     u32 op_code;

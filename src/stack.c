@@ -73,6 +73,7 @@ static __always_inline u32 probe_stack_warp(struct pt_regs* ctx, u32 point_key) 
     op_ctx->reg_0 = READ_KERN(ctx->regs[0]);
     op_ctx->save_index = 4;
     op_ctx->op_key_index = 0;
+    op_ctx->is_32bit = filter->is_32bit;
 
     read_args(&p, point_args, op_ctx, ctx);
 

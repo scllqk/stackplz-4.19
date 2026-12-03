@@ -235,8 +235,15 @@ static __always_inline int op_read_il2cpp_string(op_ctx_t *op_ctx)
     if (user_read_blocked()) {
         return 0;
     }
-    // IL2CPP String 布局：+0x10 是 length，+0x14 起是 UTF16 内容
-    op_ctx->read_addr = (op_ctx->read_addr & 0xffffffffffff) + 0x14;
+    // IL2CPP String 布局：Il2CppObject(klass+monitor) + length + UTF16 chars
+    // 64 位：klass/monitor 各 8B → length@0x10, chars@0x14
+    // 32 位：klass/monitor 各 4B → length@0x08, chars@0x0C
+    u64 base = op_ctx->read_addr & 0xffffffffffff;
+    if (op_ctx->is_32bit) {
+        op_ctx->read_addr = base + 0xC;
+    } else {
+        op_ctx->read_addr = base + 0x14;
+    }
     return 0;
 }
 
