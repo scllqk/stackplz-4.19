@@ -796,7 +796,11 @@ func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
 	this.Debug = gconfig.Debug
 	this.Is32Bit = false
 	// -p 指定了 32 位进程时切换到 ARM32 系统调用表（write=4/openat=322 等）
-	if gconfig.Pid != "" {
+	// --force-arch32 用于在 64 位进程上验证 ARM32 的数据布局（32 位 uprobe 被内核禁用）
+	if gconfig.ForceArch32 {
+		this.Is32Bit = true
+		SetArch32(true)
+	} else if gconfig.Pid != "" {
 		for _, item := range strings.Split(gconfig.Pid, ",") {
 			pid, err := strconv.Atoi(strings.TrimSpace(item))
 			if err == nil && pid > 0 && util.Is32BitProcess(pid) {

@@ -15,6 +15,7 @@ import (
 )
 
 type GlobalConfig struct {
+	ForceArch32 bool
 	RestoreLibs bool
 	Prepare     bool
 	// SdkInt 目标设备 API level；0 表示自动探测。<=29 时优先使用 libstackplz10.so

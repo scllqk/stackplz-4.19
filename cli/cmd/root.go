@@ -738,6 +738,7 @@ func init() {
 	cobra.EnablePrefixMatching = false
 	// 考虑到外部库更新 每个版本首次运行前 都应该执行一次
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Prepare, "prepare", false, "prepare libs")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.ForceArch32, "force-arch32", false, "debug: treat the target as a 32-bit process (validate ARM32 layouts)")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.RestoreLibs, "restore-libs", false, "restore preload libs from the package (undo --sdk-int switching)")
 	rootCmd.PersistentFlags().Uint32Var(&gconfig.SdkInt, "sdk-int", 0, "android os sdk int, optional")
 	rootCmd.PersistentFlags().BoolVar(&scanOffsets, "scan-offsets", false, "scan task_struct offsets on the running kernel and exit")
