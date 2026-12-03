@@ -177,7 +177,9 @@ func handleConnection(conn net.Conn) {
 			msg.Msg = fmt.Sprintf("ParseMsg failed, err:%v", err)
 		} else {
 			Logger.Println("Received message:", string(buffer))
-			BrkIt(brk_options)
+			// BrkIt 会进入断点采集循环（直到 ctx 取消或达到 --brk-limit），
+			// 必须异步执行，否则响应永远发不出去（客户端只会等到超时）。
+			go BrkIt(brk_options)
 			msg.Status = "ok"
 			msg.Msg = "register breakpoint success"
 		}
