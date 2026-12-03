@@ -72,6 +72,51 @@ func init_STRING() IArgType {
 // 	return at
 // }
 
+func init_STRING16() IArgType {
+	at := GetArgType(STRING16)
+	at.AddOp(OPC_SAVE_STRING16)
+	(at).(IArgStructSetting).SetParseImpl(&Arg_string16{})
+	return at
+}
+
+func init_IL2CPP_STRING() IArgType {
+	at := GetArgType(IL2CPP_STRING)
+	// 先按 IL2CPP 布局算内容地址（obj+0x14），再存 UTF16
+	at.AddOp(OPC_READ_IL2CPP_STRING)
+	at.AddOp(OPC_SAVE_STRING16)
+	(at).(IArgStructSetting).SetParseImpl(&Arg_string16{})
+	return at
+}
+
+func r_STRING16_ARRAY() IArgType {
+	at := RegisterNew("string16_array", STRUCT)
+	at.AddOp(OPC_SET_BREAK_COUNT.NewValue(uint64(MAX_LOOP_COUNT)))
+	at.AddOp(OPC_FOR_BREAK)
+	at.AddOp(OPC_SAVE_PTR_STRING16)
+	at.AddOp(OPC_ADD_OFFSET.NewValue(uint64(unsafe.Sizeof(uintptr(0)))))
+	at.AddOp(OPC_FOR_BREAK)
+	(at).(IArgStructSetting).SetParseImpl(&Arg_string16{})
+	return at
+}
+
+// R_IOVEC_REG 寄存器化 iovec 数组：寄存器里存 iovec 个数，逐个读取结构
+func R_IOVEC_REG(reg_name string) IArgType {
+	t := syscall.Iovec{}
+	reg_index := GetRegIndex(reg_name)
+	at := RegisterNew("iovec_"+reg_name, STRUCT)
+	op := BuildReadRegBreakCount(uint64(reg_index))
+	at.AddOp(OPM.AddOp(op))
+	at.AddOp(OPC_SAVE_REG)
+	at.AddOp(OPC_FOR_BREAK)
+	at.AddOp(OPC_SET_TMP_VALUE)
+	at.AddOpList(GetArgType(IOVEC))
+	at.AddOp(OPC_MOVE_TMP_VALUE)
+	at.AddOp(OPC_ADD_OFFSET.NewValue(uint64(unsafe.Sizeof(t))))
+	at.AddOp(OPC_FOR_BREAK)
+	at.SetParseCB(parse_IOVEC)
+	return at
+}
+
 func r_STD_STRING() IArgType {
 	at := RegisterPre("std", STD_STRING, STRUCT)
 	at.AddOp(OPC_READ_STD_STRING)

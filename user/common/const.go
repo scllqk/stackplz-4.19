@@ -93,6 +93,8 @@ const (
 	SIGINFO_V2
 	UINT_ARRAY_1
 	SIGSET
+	STRING16
+	IL2CPP_STRING
 	INT_PTR
 	UINT_PTR
 	BUFFER_X2
@@ -131,3 +133,12 @@ const (
 	UPROBE_EVENT
 	SYSCALL_EVENT
 )
+
+// GetRegIndex 寄存器名 -> arm64 regset 下标
+func GetRegIndex(reg string) uint32 {
+	value, ok := RegsNameMap[reg]
+	if !ok {
+		panic("unknown reg name: " + reg)
+	}
+	return value
+}

@@ -186,6 +186,60 @@ static __always_inline int op_save_ptr_string(program_data_t *p, op_ctx_t *op_ct
     return 0;
 }
 
+static __always_inline int op_save_string16(program_data_t *p, op_ctx_t *op_ctx)
+{
+    STAGE(160);
+    if (user_read_blocked()) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        return 0;
+    }
+    op_ctx->read_addr = op_ctx->read_addr & 0xffffffffffff;
+    u32 old_off = p->event->buf_off;
+    int save_string_status = save_utf16_to_buf(p->event, (void*) op_ctx->read_addr, op_ctx->save_index);
+    if (save_string_status == 0) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+    } else {
+        op_ctx->str_len = p->event->buf_off - (old_off + sizeof(int) + 1);
+    }
+    op_ctx->save_index += 1;
+    return 0;
+}
+
+static __always_inline int op_save_ptr_string16(program_data_t *p, op_ctx_t *op_ctx)
+{
+    STAGE(161);
+    if (user_read_blocked()) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->save_index += 1;
+        return 0;
+    }
+    u64 ptr = op_ctx->read_addr & 0xffffffffffff;
+    bpf_probe_read_user(&ptr, sizeof(ptr), (void*) ptr);
+    save_to_submit_buf(p->event, (void *)&ptr, sizeof(ptr), op_ctx->save_index);
+    op_ctx->save_index += 1;
+    ptr = ptr & 0xffffffffffff;
+    int status = save_utf16_to_buf(p->event, (void*) ptr, op_ctx->save_index);
+    if (status == 0) {
+        save_bytes_to_buf(p->event, 0, 0, op_ctx->save_index);
+        op_ctx->loop_count = op_ctx->break_count;
+    }
+    op_ctx->save_index += 1;
+    return 0;
+}
+
+static __always_inline int op_read_il2cpp_string(op_ctx_t *op_ctx)
+{
+    if (user_read_blocked()) {
+        return 0;
+    }
+    // IL2CPP String 布局：+0x10 是 length，+0x14 起是 UTF16 内容
+    op_ctx->read_addr = (op_ctx->read_addr & 0xffffffffffff) + 0x14;
+    return 0;
+}
+
 static __always_inline int op_read_std_string(op_ctx_t *op_ctx)
 {
     if (user_read_blocked()) {
@@ -342,6 +396,18 @@ static __always_inline int dispatch_op(program_data_t *p, op_config_t *op, op_ct
                         op_read_std_string(op_ctx);
                         break;
                     }
+                    case OP_READ_IL2CPP_STRING:
+        
+                        op_read_il2cpp_string(op_ctx);
+                        break;
+                    case OP_SAVE_STRING16:
+        
+                        op_save_string16(p, op_ctx);
+                        break;
+                    case OP_SAVE_PTR_STRING16:
+        
+                        op_save_ptr_string16(p, op_ctx);
+                        break;
                     default:
                         break;
                 }
