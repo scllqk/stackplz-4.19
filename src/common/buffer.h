@@ -148,13 +148,6 @@ static __always_inline int save_to_submit_buf(event_data_t *event, void *ptr, u3
     return 1;
 }
 
-static __always_inline int save_utf16_to_buf(event_data_t *event, void *ptr, u8 index)
-{
-    // UTF16 最大字节数（必须是偶数）
-    int max_bytes = 512;
-    return save_bytes_to_buf(event, ptr, max_bytes, index);
-}
-
 static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32 size, u8 index)
 {
     // Data saved to submit buf: [index][size][ ... bytes ... ]
@@ -191,6 +184,13 @@ static __always_inline int save_bytes_to_buf(event_data_t *event, void *ptr, u32
     event->buf_off = off + len + 1 + sizeof(int);
     event->context.argnum++;
     return 1;
+}
+
+static __always_inline int save_utf16_to_buf(event_data_t *event, void *ptr, u8 index)
+{
+    // UTF16 最大字节数（必须是偶数）
+    int max_bytes = 512;
+    return save_bytes_to_buf(event, ptr, max_bytes, index);
 }
 
 // #define MAX_STR_ARR_ELEM      38
