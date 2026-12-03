@@ -67,6 +67,10 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 	// 先处理一些比较特殊的情况
 
 	to_ptr := false
+	// buf / 数组类型在下面各自的分支里已经处理了 format，
+	// 这里要跳过统一的 format switch，否则会把动态类型索引再喂给
+	// R_NUM_HEX（它只接受基类型常量），直接 panic。
+	format_handled := false
 	type_name := this.Type
 	if strings.HasPrefix(type_name, "*") {
 		to_ptr = true
@@ -75,6 +79,7 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 
 	switch type_name {
 	case "buf":
+		format_handled = true
 		// buf 类型需要给定读取的大小 但是这个大小有可能是通过寄存器指定
 		at := argtype.R_BUFFER_LEN(256)
 		if this.Size != "" {
@@ -91,6 +96,7 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 		// 这个设定用于指示是否进一步读取和解析
 		point_arg.SetGroupType(EBPF_UPROBE_ENTER)
 	case "int_arr", "uint_arr", "ptr_arr":
+		format_handled = true
 		// 必须指定数组长度
 		size, err := strconv.ParseUint(this.Size, 0, 32)
 		if err != nil {
@@ -124,6 +130,9 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 		point_arg.SetGroupType(EBPF_UPROBE_ENTER)
 	}
 
+	if format_handled {
+		return
+	}
 	switch this.Format {
 	case "hex":
 		point_arg.SetHexFormat()
