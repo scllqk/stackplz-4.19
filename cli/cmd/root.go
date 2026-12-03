@@ -218,7 +218,7 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	if gconfig.Prepare {
+	if gconfig.Prepare || gconfig.RestoreLibs {
 		// 认为是需要重新释放一次
 		if !has_restore {
 			err = assets.RestoreAssets(exec_path, "preload_libs")
@@ -737,6 +737,7 @@ func init() {
 	cobra.EnablePrefixMatching = false
 	// 考虑到外部库更新 每个版本首次运行前 都应该执行一次
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Prepare, "prepare", false, "prepare libs")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.RestoreLibs, "restore-libs", false, "restore preload libs from the package (undo --sdk-int switching)")
 	rootCmd.PersistentFlags().Uint32Var(&gconfig.SdkInt, "sdk-int", 0, "android os sdk int, optional")
 	rootCmd.PersistentFlags().BoolVar(&scanOffsets, "scan-offsets", false, "scan task_struct offsets on the running kernel and exit")
 	// 过滤设定
@@ -879,7 +880,13 @@ func pickLibForSdk(exec_path string, logger *log.Logger) {
 		logger.Printf("警告: 读取 libstackplz10.so 失败: %v", err)
 		return
 	}
+	cur, stat_err := os.ReadFile(target)
+	if stat_err == nil && bytes.Equal(cur, data) {
+		return // 已经是 10 版本，无需重复覆盖
+	}
 	if err := os.WriteFile(target, data, 0644); err != nil {
 		logger.Printf("警告: 切换 libstackplz10.so 失败: %v", err)
+		return
 	}
+	logger.Printf("sdk-int=%d: 已切换到 libstackplz10.so（恢复用 --restore-libs）", gconfig.SdkInt)
 }
