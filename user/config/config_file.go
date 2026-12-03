@@ -130,21 +130,20 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 		point_arg.SetGroupType(EBPF_UPROBE_ENTER)
 	}
 
-	if format_handled {
-		return
-	}
-	switch this.Format {
-	case "hex":
-		point_arg.SetHexFormat()
-	case "hexdump":
-		point_arg.SetHexFormat()
-	case "inotify_flags", "access_flags", "mmap_flags", "mremap_flags", "file_flags", "prot_flags", "fcntl_flags", "statx_flags", "unlink_flags", "socket_flags", "perm_flags", "msg_flags":
-		point_arg.SetFlagsFormat(this.Format)
-	case "":
-		// 没设置就默认方式处理
-		break
-	default:
-		panic(fmt.Sprintf("unsupported format type:%s", this.Format))
+	if !format_handled {
+		switch this.Format {
+		case "hex":
+			point_arg.SetHexFormat()
+		case "hexdump":
+			point_arg.SetHexFormat()
+		case "inotify_flags", "access_flags", "mmap_flags", "mremap_flags", "file_flags", "prot_flags", "fcntl_flags", "statx_flags", "unlink_flags", "socket_flags", "perm_flags", "msg_flags":
+			point_arg.SetFlagsFormat(this.Format)
+		case "":
+			// 没设置就默认方式处理
+			break
+		default:
+			panic(fmt.Sprintf("unsupported format type:%s", this.Format))
+		}
 	}
 
 	// 设置过滤规则 先解析规则 然后取到规则索引
