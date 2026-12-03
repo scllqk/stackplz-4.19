@@ -149,6 +149,13 @@ cd /data/local/tmp && ./stackplz --prepare
 本仓库只提供 **arm64** 构建（与上游 Release 一致）。armv7 目标需要另行移植
 aarch32 的 syscall 表与结构体布局，且必须有 32 位设备验证，当前不提供。
 
+参数类型方面，内置 syscall 表（aarch64 306 条 / aarch32 397 条）与上游逐条一致
+（名称、参数名、参数类型均无差异）。唯一未移植的是上游用于**自定义配置**的三个
+展示类型：`string16`、`il2cpp_string`（UTF-16 / IL2CPP 字符串）和
+`iovec_<reg>`（寄存器化 iovec 数组）。它们依赖上游 BPF 侧的
+`READ_IL2CPP_STRING` / `SAVE_STRING16` op，自带 syscall 表都不使用；
+如需在 `-c` 配置里解析 UTF-16 字符串，请直接用 `buf`/`str` 或自行扩展。
+
 ### 2.3 内核地址硬件断点
 
 `--brk` 的地址以 `0xffffff` 开头时按内核地址处理（`mconfig.BrkKernel`）。
