@@ -110,11 +110,13 @@ static __always_inline int op_filter_value(op_config_t *op, op_ctx_t *op_ctx)
             op_ctx->match_blacklist = 1;
         }
     } else if (filter->filter_type == GREATER_FILTER) {
-        if (filter->num_val <= op_ctx->reg_value) {
+        /* gt:X 保留 reg_value > X；命中条件反过来会把语义倒置（历史 bug） */
+        if (op_ctx->reg_value <= filter->num_val) {
             op_ctx->match_blacklist = 1;
         }
     } else if (filter->filter_type == LESS_FILTER) {
-        if (filter->num_val >= op_ctx->reg_value) {
+        /* lt:X 保留 reg_value < X */
+        if (op_ctx->reg_value >= filter->num_val) {
             op_ctx->match_blacklist = 1;
         }
     }

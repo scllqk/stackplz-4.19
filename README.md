@@ -194,6 +194,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - 32 位进程自动切表；`sp` 按 compat 规则从 `regs[13]` 读取
 - 修复 `-c` 配置中 `uint_arr + format:hex` 导致的 panic；白名单去重
 - 数值参数支持 `eq:/gt:/lt:` 过滤（mprotect 的 length/prot 可直接筛区间）
+- 修正 `gt:`/`lt:` 的语义（历史 C 实现与字面相反：gt 实际保留更小值；现已改为 gt=保留大于、lt=保留小于）
 - RPC 断点注册改异步，并继承 `--brk-limit`（避免热点断点拖死设备）
 - 4.19 适配：自写静态偏移布局、raw_tracepoint 取调用号、`bpf_probe_read_user/_kernel`
   按地址空间选择、`bpf_send_signal*` 可用（`--kill/--tkill` 生效）
