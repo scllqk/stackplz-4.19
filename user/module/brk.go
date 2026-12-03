@@ -270,10 +270,14 @@ func (this *PerfBRK) handleSample(wantPid int, b []byte) {
 	}
 	comm := this.comm
 	if wantPid < 0 {
-		// 全系统模式：comm 按记录里的 pid 现取
+		// 全系统模式：comm 按记录里的 pid 现取；进程可能已退出，回退占位符
+		comm = "?"
 		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
 			comm = strings.TrimSpace(string(b))
 		}
+	}
+	if comm == "" {
+		comm = "?"
 	}
 
 	if !need(8) {

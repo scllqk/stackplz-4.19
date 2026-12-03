@@ -151,11 +151,32 @@ aarch32 的 syscall 表与结构体布局，且必须有 32 位设备验证，�
 
 ### 2.3 内核地址硬件断点
 
-`--brk` 的地址以 `0xffffff` 开头时按内核地址处理（`mconfig.BrkKernel`），
-`perf_event_open` 会以 `exclude_kernel=0` 安装；用户地址断点则相反（排除内核侧）。
-读取内核符号地址需要先 `echo 0 > /proc/sys/kernel/kptr_restrict`（`kptr_restrict=2`
-时连 root 也只能看到 0）。内核函数触发频率通常极高，请务必配合 `--brk-limit`
-并优先选 cold syscall 试点。
+`--brk` 的地址以 `0xffffff` 开头时按内核地址处理（`mconfig.BrkKernel`）。
+
+arm64 内核明确禁止**按进程**挂内核断点（`hw_breakpoint_arch_parse`：
+`EL1 && bp->hw.target -> -EINVAL`），所以内核断点必须全系统安装：
+本实现会遍历 `/sys/devices/system/cpu/online`，逐 CPU 用 `pid=-1`
+打开 perf event，并在每个 CPU 的 ring buffer 上消费记录。
+此时 `--brk-pid` 会被忽略（日志里会说明）。
+
+读取内核符号地址需要先 `echo 0 > /proc/sys/kernel/kptr_restrict`
+（`kptr_restrict=2` 时连 root 也只能看到 0）：
+
+```bash
+echo 0 > /proc/sys/kernel/kptr_restrict
+grep -w '__arm64_sys_openat' /proc/kallsyms
+./stackplz --brk 0xffffff98e870536c:x --brk-limit 1
+```
+
+示例输出：
+
+```
+BRK	kernel hw breakpoint installed: addr=0xffffff98e870536c type=4 len=4 cpus=8 limit=1
+[16175|16175|cat] brk addr=0xffffff98e870536c pc=0x7d0e6f079c sp=0x7ff562c800 lr=0x7d0e6a9158
+BRK	达到命中上限 1，已自动关闭断点
+```
+
+内核函数触发频率通常极高，请务必配合 `--brk-limit`，并优先选 cold syscall 试点。
 
 ## 3. 命令示意
 
