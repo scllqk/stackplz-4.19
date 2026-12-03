@@ -154,17 +154,25 @@ aarch32 的 syscall 表与结构体布局，且必须有 32 位设备验证，�
 
 | 类型 | 用法 | 状态 |
 |---|---|---|
-| `string16` / `str16` | `-c` 配置里把参数声明为 UTF-16LE 字符串 | 真机实测（`write` 的 buf 解出 `Hi!`） |
-| `il2cpp_string` | IL2CPP `String*`（内容在对象 +0x14） | 同一 SAVE 路径，偏移按上游实现；未在 Unity 应用上实测 |
+| `string16` / `str16` | `-c` 配置或 `-w` 里声明为 UTF-16LE 字符串 | 真机实测（`write` 的 buf 解出 `Hi!`） |
+| `il2cpp_string` | IL2CPP `String*`（64 位 +0x14 / 32 位 +0xC） | 真实 Unity 游戏实测（`il2cpp_string_chars` 解出 `Submit`，4,984 次命中） |
 | `string16_array` | UTF-16 字符串数组 | 已注册，未单测 |
 | `iovec_<reg>` | 寄存器化 iovec 数组（如 `iovec_x2`） | 已注册，未单测 |
 
 `--restore-libs` 可把 `preload_libs/` 恢复成包内版本（撤销 `--sdk-int` 的覆盖式换库）。
 
-32 位进程：这台机器的内核是 64 位，ARM32 应用走 compat 路径、调用号与 arm64 不同
-（`write=4`、`openat=322`）。已内置 aarch32 表并在 `-p` 指向 32 位进程时自动切换，
-但**当前实测 compat syscall 未产生事件**（BPF 侧未观察到），因此暂按实验特性对待；
-32 位**内核**（armv7 设备）需要另一份静态偏移表，本仓库不提供。
+32 位进程：已实测可用。这台机器的内核是 64 位，ARM32 应用走 compat 路径、
+调用号与 arm64 不同（`write=4`、`openat=322`）；`-p` 指向 32 位进程时自动切到
+内置 aarch32 表，`sp` 从 `regs[13]` 读取。
+
+- 实测样本：Unity IL2CPP 游戏 `io.backtrace.asterax`（仅 armeabi-v7a）
+  → 12,877 条 `openat/write` 事件，`SP/LR/PC` 均为合法 32 位地址。
+- **限制**：该内核不支持在 32 位进程上创建 uprobe
+  （`perf_uprobe ... operation not supported`），32 位 App 的函数级 hook 不可用，
+  只能做 syscall 级追踪；64 位进程的 uprobe 正常。
+- `--force-arch32` 为调试开关：在 64 位进程上强制走 32 位分支，用于验证
+  ARM32 数据布局（因为 32 位 uprobe 被内核禁用）。
+- 32 位**内核**（armv7 设备）需要另一份静态偏移表，本仓库不提供。
 
 ### 2.3 内核地址硬件断点
 
