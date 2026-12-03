@@ -67,6 +67,9 @@ func BrkIt(opts *BrkOptions) {
 	mconfig.BrkLen = opts.BrkLen
 	mconfig.BrkType = opts.BrkType
 	mconfig.BrkKernel = opts.BrkKernel
+	// 必须继承 CLI 的 --brk-limit：否则 RPC 下的断点是“无限命中”，
+	// 热点地址 + --stack（每次命中拷 8KB 用户栈）会把 CPU 拖死在 NMI 里。
+	mconfig.BrkLimit = Gconfig.BrkLimit
 	mod.Init(Ctx, Logger, mconfig)
 	err := mod.Run()
 	if err != nil {
