@@ -787,6 +787,17 @@ func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
 	this.GetOff = gconfig.GetOff
 	this.Debug = gconfig.Debug
 	this.Is32Bit = false
+	// -p 指定了 32 位进程时切换到 ARM32 系统调用表（write=4/openat=322 等）
+	if gconfig.Pid != "" {
+		for _, item := range strings.Split(gconfig.Pid, ",") {
+			pid, err := strconv.Atoi(strings.TrimSpace(item))
+			if err == nil && pid > 0 && util.Is32BitProcess(pid) {
+				this.Is32Bit = true
+				SetArch32(true)
+				break
+			}
+		}
+	}
 	this.Color = gconfig.Color
 	this.FmtJson = gconfig.FmtJson
 	this.RegName = gconfig.RegName

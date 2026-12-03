@@ -460,3 +460,21 @@ func RunCommand(executable string, args ...string) (string, error) {
 	}
 	return strings.TrimSpace(string(bytes)), nil
 }
+
+// Is32BitProcess 读取 /proc/<pid>/exe 的 ELF 头判断是否 32 位进程。
+// ARM32 进程在 64 位内核上走 compat 路径，系统调用号与 arm64 不同。
+func Is32BitProcess(pid int) bool {
+	f, err := os.Open(fmt.Sprintf("/proc/%d/exe", pid))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	header := make([]byte, 5)
+	if _, err := f.Read(header); err != nil {
+		return false
+	}
+	if header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F' {
+		return false
+	}
+	return header[4] == 1 // ELFCLASS32
+}

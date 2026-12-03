@@ -181,15 +181,15 @@ func (this *SyscallPoints) DelPointByNR(nr uint32) {
 }
 
 func GetSyscallPointByName(name string) *SyscallPoint {
-	return aarch64_syscall_points.GetPointByName(name)
+	return activeSyscallPoints().GetPointByName(name)
 }
 
 func GetSyscallPointByNR(nr uint32) *SyscallPoint {
-	return aarch64_syscall_points.GetPointByNR(nr)
+	return activeSyscallPoints().GetPointByNR(nr)
 }
 
 func DelSyscallPointByNR(nr uint32) {
-	aarch64_syscall_points.DelPointByNR(nr)
+	activeSyscallPoints().DelPointByNR(nr)
 }
 
 func GetAllPoints() []*SyscallPoint {
@@ -203,7 +203,7 @@ func GetALLOpList() map[uint32]argtype.BaseOpConfig {
 var aarch64_syscall_points = SyscallPoints{}
 
 func R(nr uint32, name string, point_args ...*PointArg) {
-	if aarch64_syscall_points.Dup(nr, name) {
+	if activeSyscallPoints().Dup(nr, name) {
 		panic(fmt.Sprintf("register duplicate for nr:%d name:%s", nr, name))
 	}
 	var a_point_args []*PointArg
@@ -226,14 +226,14 @@ func R(nr uint32, name string, point_args ...*PointArg) {
 		b_point_args = append(b_point_args, B("ret", INT))
 	}
 	point := &SyscallPoint{nr, name, a_point_args, b_point_args}
-	aarch64_syscall_points.Add(point)
+	activeSyscallPoints().Add(point)
 }
 
 func RegisterUserDefine(name string, point_args []*PointArg, exit_read bool) {
 	nr := GetSyscallPointByName(name).Nr
 	DelSyscallPointByNR(nr)
 
-	if aarch64_syscall_points.Dup(nr, name) {
+	if activeSyscallPoints().Dup(nr, name) {
 		panic(fmt.Sprintf("register duplicate for nr:%d name:%s", nr, name))
 	}
 	var a_point_args []*PointArg
@@ -260,7 +260,7 @@ func RegisterUserDefine(name string, point_args []*PointArg, exit_read bool) {
 	// 后面取出 op list 的时候需要特殊处理
 	b_point_args = append(b_point_args, B("ret", INT))
 	point := &SyscallPoint{nr, name, a_point_args, b_point_args}
-	aarch64_syscall_points.Add(point)
+	activeSyscallPoints().Add(point)
 }
 
 func init() {
