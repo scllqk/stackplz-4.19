@@ -748,6 +748,10 @@ type ModuleConfig struct {
 	JavaStack bool
 	// MaxStage 诊断用：BPF 侧执行到该 stage 号就提前返回（0=不限制）
 	MaxStage int
+	// FollowChild 追踪白名单进程 fork 出的所有后代（含 isolated uid 变化的子进程）。
+	// 开启后 BPF fork handler 会把命中父进程的子 pid 写进 child_parent_map，
+	// filtering.h 据此放行，无需预先枚举动态分配的 isolated uid。
+	FollowChild bool
 
 	UidWhitelist   []uint32
 	UidBlacklist   []uint32
@@ -1060,6 +1064,9 @@ func (this *ModuleConfig) GetCommonFilter() CommonFilter {
 	}
 	// 诊断闸：>0 时 BPF 侧执行到该 stage 号就提前返回（0=不限制）
 	filter.max_stage = uint32(this.MaxStage)
+	if this.FollowChild {
+		filter.follow_child = 1
+	}
 	return filter
 }
 

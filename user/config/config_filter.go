@@ -20,6 +20,7 @@ type CommonFilter struct {
 	tsignal         uint32
 	no_user_read    uint32
 	max_stage       uint32
+	follow_child    uint32
 }
 
 type ThreadFilter struct {

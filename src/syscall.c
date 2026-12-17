@@ -336,3 +336,56 @@ int raw_sys_exit(struct bpf_raw_tracepoint_args *ctx)
     if (unlikely(sys_regs == NULL)) return 0;
     return sys_exit_body(&p, sys_regs);
 }
+
+/* ---- follow-child：fork 时把命中白名单的父进程的后代登记进 child_parent_map ----
+ * 场景：加固壳的反检测服务（如爱加密 com.ijm.detect.drisk.IsolatedService）从主进程
+ * fork 出来，但跑在动态分配的 isolated uid（90000-99999）上，-u <主uid> 追不到。
+ * fork 事件在父进程上下文触发：args[0]=parent task_struct, args[1]=child task_struct。
+ * 命中判定与 should_trace 的白名单/组口径一致；写入 child_parent_map[child_tgid]=parent_tgid
+ * 后，filtering.h 里对 context->pid 的查表会让这个后代（无论 uid 怎么变）通过过滤。
+ * 默认 follow_child=0，整个 handler 第一行就返回，零副作用。 */
+SEC("raw_tracepoint/sched_process_fork")
+int tracepoint__sched__sched_process_fork(struct bpf_raw_tracepoint_args *ctx)
+{
+    u32 fk = 0;
+    common_filter_t *cf = bpf_map_lookup_elem(&common_filter, &fk);
+    if (!cf || !cf->follow_child) return 0;
+
+    struct task_struct *parent = (struct task_struct *)ctx->args[0];
+    struct task_struct *child = (struct task_struct *)ctx->args[1];
+    if (!parent || !child) return 0;
+
+    u32 parent_tgid = get_task_ns_tgid(parent);
+    u32 child_tgid = get_task_ns_tgid(child);
+    if (!parent_tgid || !child_tgid || parent_tgid == child_tgid) return 0;
+
+    u32 parent_uid = bpf_get_current_uid_gid() & 0xffffffff;
+
+    // 黑名单优先：与 should_trace 一致
+    u32 ubk = UID_BLACKLIST_START + parent_uid;
+    if (bpf_map_lookup_elem(&common_list, &ubk) != NULL) return 0;
+    u32 pbk = PID_BLACKLIST_START + parent_tgid;
+    if (bpf_map_lookup_elem(&common_list, &pbk) != NULL) return 0;
+
+    u8 tracked = 0;
+    // 1) 父已在 child_parent_map（根 pid 或已登记的后代）→ 链式继承
+    if (bpf_map_lookup_elem(&child_parent_map, &parent_tgid) != NULL) tracked = 1;
+    // 2) 父 uid 命中 uid 白名单
+    u32 uk = UID_WHITELIST_START + parent_uid;
+    if (bpf_map_lookup_elem(&common_list, &uk) != NULL) tracked = 1;
+    // 3) 父 pid 命中 pid 白名单
+    u32 pk = PID_WHITELIST_START + parent_tgid;
+    if (bpf_map_lookup_elem(&common_list, &pk) != NULL) tracked = 1;
+    // 4) 父 uid 命中 trace_uid_group（与 filtering.h 口径一致）
+    if (cf->trace_uid_group) {
+        if ((cf->trace_uid_group & GROUP_ROOT) && parent_uid == 0) tracked = 1;
+        if ((cf->trace_uid_group & GROUP_SYSTEM) && parent_uid == 1000) tracked = 1;
+        if ((cf->trace_uid_group & GROUP_SHELL) && parent_uid == 2000) tracked = 1;
+        if ((cf->trace_uid_group & GROUP_APP) && parent_uid >= 10000 && parent_uid <= 19999) tracked = 1;
+        if ((cf->trace_uid_group & GROUP_ISO) && parent_uid >= 99000 && parent_uid <= 99999) tracked = 1;
+    }
+    if (!tracked) return 0;
+
+    bpf_map_update_elem(&child_parent_map, &child_tgid, &parent_tgid, BPF_ANY);
+    return 0;
+}
