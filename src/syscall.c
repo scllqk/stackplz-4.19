@@ -351,12 +351,20 @@ int tracepoint__sched__sched_process_fork(struct bpf_raw_tracepoint_args *ctx)
     common_filter_t *cf = bpf_map_lookup_elem(&common_filter, &fk);
     if (!cf || !cf->follow_child) return 0;
 
-    struct task_struct *parent = (struct task_struct *)ctx->args[0];
-    struct task_struct *child = (struct task_struct *)ctx->args[1];
-    if (!parent || !child) return 0;
+    // verifier-safe：ctx->args 用 u64 标量接收（4.19 上等同 bpf_get_current_task 的标量语义），
+    // tgid 用编译期常量偏移 offsetof + bpf_probe_read_kernel 读取。
+    // 不声明 struct task_struct* 指针、不调用 mystic_layout 动态偏移（那会触发
+    // verifier "r0 |= r8: pointer |= pointer prohibited"，导致整个 syscall.o 加载失败）。
+    u64 parent_addr = (u64)ctx->args[0];
+    u64 child_addr = (u64)ctx->args[1];
+    if (!parent_addr || !child_addr) return 0;
 
-    u32 parent_tgid = get_task_ns_tgid(parent);
-    u32 child_tgid = get_task_ns_tgid(child);
+    u32 parent_tgid = 0;
+    u32 child_tgid = 0;
+    const u32 tgid_off = (u32)__builtin_offsetof(struct task_struct, tgid);
+    bpf_probe_read_kernel(&child_tgid, sizeof(child_tgid), (void *)(child_addr + tgid_off));
+    // fork 在父进程上下文触发，当前 pid 即父 tgid（host pid；单 namespace 设备 == ns pid）
+    parent_tgid = (u32)(bpf_get_current_pid_tgid() >> 32);
     if (!parent_tgid || !child_tgid || parent_tgid == child_tgid) return 0;
 
     u32 parent_uid = bpf_get_current_uid_gid() & 0xffffffff;
