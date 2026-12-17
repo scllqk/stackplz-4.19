@@ -908,20 +908,58 @@ func (this *ModuleConfig) Info() string {
 	return fmt.Sprintf("-")
 }
 
+// expandIdToken 把单个 token 展开为 id 列表，支持 "123" 与 "90000-99999" 范围语法。
+// 范围用于 isolated uid（Android isolated 进程 uid 在 90000-99999，每次 fork 动态分配，
+// 无法预先按包名解析）。展开上限仍由调用方的 MAX_COUNT 约束。
+func expandIdToken(token string) ([]uint32, error) {
+	if strings.Contains(token, "-") {
+		parts := strings.SplitN(token, "-", 2)
+		lo, err := strconv.ParseUint(strings.TrimSpace(parts[0]), 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		hi, err := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		if lo > hi {
+			return nil, fmt.Errorf("invalid id range %s-%s", parts[0], parts[1])
+		}
+		// 先检查范围大小再分配，避免恶意/误写的大范围导致 OOM
+		if hi-lo+1 > MAX_COUNT {
+			return nil, fmt.Errorf("id range %s too large (max %d)", token, MAX_COUNT)
+		}
+		out := make([]uint32, 0, hi-lo+1)
+		for v := lo; v <= hi; v++ {
+			out = append(out, uint32(v))
+		}
+		return out, nil
+	}
+	value, err := strconv.ParseUint(strings.TrimSpace(token), 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	return []uint32{uint32(value)}, nil
+}
+
 func (this *ModuleConfig) Parse_Idlist(list_key, id_list string) {
 	if id_list == "" {
 		return
 	}
 	items := strings.Split(id_list, ",")
-	if len(items) > MAX_COUNT {
-		panic(fmt.Sprintf("max %s count is %d, provided count:%d", list_key, MAX_COUNT, len(items)))
-	}
+	// 先展开所有 token（含范围），再统一做 MAX_COUNT 检查
+	expanded := make([]uint32, 0, len(items))
 	for _, v := range items {
-		value, err := strconv.ParseUint(v, 10, 32)
+		ids, err := expandIdToken(v)
 		if err != nil {
 			panic(err)
 		}
-		item_value := uint32(value)
+		expanded = append(expanded, ids...)
+	}
+	if len(expanded) > MAX_COUNT {
+		panic(fmt.Sprintf("max %s count is %d, provided count:%d", list_key, MAX_COUNT, len(expanded)))
+	}
+	for _, item_value := range expanded {
 		switch list_key {
 		case "UidWhitelist":
 			this.UidWhitelist = append(this.UidWhitelist, item_value)

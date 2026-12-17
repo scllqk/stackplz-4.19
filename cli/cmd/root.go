@@ -278,6 +278,13 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 		if pkg_uid == 0 || pkg_uid == 1000 || pkg_uid == 2000 {
 			continue
 		}
+		// Android isolated 进程 uid 在 90000-99999（如加固壳的 IsolatedService），
+		// 每次 fork 动态分配、没有对应的安装包，不能按包名解析架构。
+		// 这里跳过 FindPackageByUid，避免 "can not find pkg_uid" 直接拒绝整个追踪。
+		if pkg_uid >= 90000 && pkg_uid <= 99999 {
+			Logger.Printf("uid=%d is an isolated uid, skip package lookup", pkg_uid)
+			continue
+		}
 		is_find, info := pis.FindPackageByUid(pkg_uid)
 		if !is_find {
 			return fmt.Errorf("can not find pkg_uid=%d", pkg_uid)
@@ -295,6 +302,14 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 					gconfig.LibraryDirs = append(gconfig.LibraryDirs, search_path)
 				}
 			}
+		}
+	}
+	// --iso 显式追踪 isolated uid（等价 -n iso），注入到 Name 解析流
+	if gconfig.Iso && !strings.Contains(gconfig.Name, "iso") {
+		if gconfig.Name == "" {
+			gconfig.Name = "iso"
+		} else {
+			gconfig.Name = gconfig.Name + ",iso"
 		}
 	}
 	// 根据 pkg_name 解析进程架构、获取库文件搜索路径
@@ -744,6 +759,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&scanOffsets, "scan-offsets", false, "scan task_struct offsets on the running kernel and exit")
 	// 过滤设定
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Name, "name", "n", "", "must set uid or package name")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.Iso, "iso", false, "trace Android isolated processes (uid 90000-99999, e.g. packed-app IsolatedService); same as -n iso")
 
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Uid, "uid", "u", "", "uid white list")
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Pid, "pid", "p", "", "pid white list")

@@ -19,10 +19,13 @@ type GlobalConfig struct {
 	RestoreLibs bool
 	Prepare     bool
 	// SdkInt 目标设备 API level；0 表示自动探测。<=29 时优先使用 libstackplz10.so
-	SdkInt      uint32
-	ExecPath    string
-	Name        string
-	Uid         string
+	SdkInt   uint32
+	ExecPath string
+	Name     string
+	Uid      string
+	// Iso 显式追踪 Android isolated 进程（uid 90000-99999，加固壳 IsolatedService 等）。
+	// 等价 -n iso，但独立开关更直观；与 -u 范围语法互补。
+	Iso         bool
 	NoUid       string
 	Pid         string
 	NoPid       string
