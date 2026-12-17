@@ -193,7 +193,12 @@ func DelSyscallPointByNR(nr uint32) {
 }
 
 func GetAllPoints() []*SyscallPoint {
-	return aarch64_syscall_points.GetAllPoints()
+	// [getallfix] 与 GetPointByNR/DelPointByNR 等 accessor 保持一致:
+	// TRACE_ALL 下 update_sysexit_point_args/update_sysenter_point_args 会调它,
+	// 32 位进程 (SetArch32 切到 aarch32 表) 时必须返回当前 active 表,
+	// 否则 BPF 用 aarch64 syscall 号建 key, compat 调用号 (write=4/openat=322)
+	// 查不到 -> 参数解析错或事件丢失。
+	return activeSyscallPoints().GetAllPoints()
 }
 
 func GetALLOpList() map[uint32]argtype.BaseOpConfig {

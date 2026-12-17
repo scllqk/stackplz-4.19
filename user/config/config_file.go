@@ -64,6 +64,16 @@ func (this *ParamConfig) GetPointArg(arg_index, point_type uint32) *PointArg {
 	default:
 		panic("...")
 	}
+	// [retfix] syscall 的 ret 不是入参寄存器: exit 侧 x0 已被返回值占用,
+	// 内核 sys_exit_body 用 REG_ARM64_MAX 标记(ret 参数), GetOpList 遇到它
+	// 返回空 op list, 让用户态直接从 syscall 返回值槽读 ret。
+	// 若这里用 arg_index 当 RegIndex, 会多生成 READ_SAVE_REG+MOVE_REG_VALUE,
+	// 读到 exit 时被破坏的寄存器快照而非真正返回值, 且 save_index 错位。
+	// 内置 B()/R() 已用 NewPointArg(RegIndex=REG_ARM64_MAX), 配置路径此前漏了,
+	// 这里对齐该语义; 仅对 point_type 含 SYS_EXIT 的 ret 生效。
+	if this.Name == "ret" && (point_type == EBPF_SYS_EXIT || point_type == EBPF_SYS_ALL) {
+		point_arg.RegIndex = REG_ARM64_MAX
+	}
 	// 先处理一些比较特殊的情况
 
 	to_ptr := false
