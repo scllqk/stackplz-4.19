@@ -58,8 +58,6 @@ type GlobalConfig struct {
 	ProbeLevel  int
 	NoUserRead  bool
 	MaxStage    int
-	// FollowChild 追踪白名单进程 fork 出的后代（含 isolated uid 子进程）
-	FollowChild bool
 	NoExit      bool
 	// AutoResume 配合 --kill SIGSTOP：每处理完一条事件就把目标进程恢复运行
 	AutoResume bool

@@ -16,9 +16,6 @@ typedef struct common_filter {
     /* 诊断用：>0 时执行到该 stage 号就提前返回（0=不限制）。
      * 用来在会硬挂死的路径上做安全二分。 */
     u32 max_stage;
-    /* 1 = 追踪白名单进程 fork 出的所有后代（含 isolated uid 变化的子进程）。
-     * fork handler 命中父进程后把子 pid 写进 child_parent_map，filtering.h 据此放行。 */
-    u32 follow_child;
 } common_filter_t;
 
 typedef struct args {

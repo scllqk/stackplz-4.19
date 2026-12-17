@@ -155,23 +155,6 @@ func (this *MSyscall) attachRawSyscalls() error {
 	this.logger.Printf("%s\tsyscall raw tracepoint attached: sys_enter/sys_exit", this.Name())
 	this.logger.Printf("phase: kprobes attached")
 	util.Kmsgf("phase: kprobes attached")
-
-	// follow-child：额外挂 fork handler，把白名单进程的后代登记进 child_parent_map。
-	// 失败不致命（增强功能），只打日志提示。
-	if this.mconf.FollowChild {
-		forkProg, ok := this.coll.Programs["tracepoint__sched__sched_process_fork"]
-		if !ok {
-			this.logger.Printf("%s\twarn: follow-child requested but fork program not found in syscall.o", this.Name())
-			return nil
-		}
-		fl, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "sched_process_fork", Program: forkProg})
-		if err != nil {
-			this.logger.Printf("%s\twarn: attach sched_process_fork failed (follow-child disabled): %v", this.Name(), err)
-			return nil
-		}
-		this.links = append(this.links, fl)
-		this.logger.Printf("%s\tfollow-child: sched_process_fork attached", this.Name())
-	}
 	return nil
 }
 

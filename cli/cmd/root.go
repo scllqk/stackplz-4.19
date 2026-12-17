@@ -501,7 +501,6 @@ func runFunc(command *cobra.Command, args []string) {
 	mconfig.ProbeOnly = gconfig.ProbeOnly
 	mconfig.NoUserRead = gconfig.NoUserRead
 	mconfig.MaxStage = gconfig.MaxStage
-	mconfig.FollowChild = gconfig.FollowChild
 	mconfig.NoExit = gconfig.NoExit
 	// 逐级隔离：1=只过滤 2=解析但不提交 3(或 --probe-only)=只计数
 	switch gconfig.ProbeLevel {
@@ -761,7 +760,6 @@ func init() {
 	// 过滤设定
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Name, "name", "n", "", "must set uid or package name")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Iso, "iso", false, "trace Android isolated processes (uid 90000-99999, e.g. packed-app IsolatedService); same as -n iso")
-	rootCmd.PersistentFlags().BoolVar(&gconfig.FollowChild, "follow-child", false, "follow all forked descendants of whitelisted processes (covers dynamically-allocated isolated uids)")
 
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Uid, "uid", "u", "", "uid white list")
 	rootCmd.PersistentFlags().StringVarP(&gconfig.Pid, "pid", "p", "", "pid white list")
