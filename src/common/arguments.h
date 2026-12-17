@@ -35,6 +35,11 @@ static __always_inline int load_args(args_t *args, u32 event_id)
     args->args[4] = saved_args->args[4];
     args->args[5] = saved_args->args[5];
     args->flag = saved_args->flag;
+    /* [nrfix] syscall 号必须一起恢复：sys_exit_body 用 saved_regs.nr
+     * 查 sysexit_point_args[sysno] 找回 exit 侧参数方案(ret)。
+     * 漏掉这一行会让 exit 侧拿到未初始化的 nr -> map 查不到 -> 直接 return 0,
+     * 结果 exit 事件永远不提交, syscall 返回值拿不到。 */
+    args->nr = saved_args->nr;
 
     return 0;
 }
