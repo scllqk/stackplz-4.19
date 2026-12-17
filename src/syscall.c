@@ -375,25 +375,25 @@ int tracepoint__sched__sched_process_fork(struct bpf_raw_tracepoint_args *ctx)
     u32 pbk = PID_BLACKLIST_START + parent_tgid;
     if (bpf_map_lookup_elem(&common_list, &pbk) != NULL) return 0;
 
-    u8 tracked = 0;
-    // 1) 父已在 child_parent_map（根 pid 或已登记的后代）→ 链式继承
-    if (bpf_map_lookup_elem(&child_parent_map, &parent_tgid) != NULL) tracked = 1;
-    // 2) 父 uid 命中 uid 白名单
+    // 命中判定：每个 lookup 结果立即比较并登记返回。
+    // 不能把多个 bpf_map_lookup_elem 的指针结果汇总到 tracked |= ... —— LLVM 会
+    // 生成 "r0 |= r9 (pointer |= pointer)"，verifier 在加载阶段就拒绝整个程序。
+    u32 child_key = child_tgid;
+    if (bpf_map_lookup_elem(&child_parent_map, &parent_tgid) != NULL) goto register_child;
     u32 uk = UID_WHITELIST_START + parent_uid;
-    if (bpf_map_lookup_elem(&common_list, &uk) != NULL) tracked = 1;
-    // 3) 父 pid 命中 pid 白名单
+    if (bpf_map_lookup_elem(&common_list, &uk) != NULL) goto register_child;
     u32 pk = PID_WHITELIST_START + parent_tgid;
-    if (bpf_map_lookup_elem(&common_list, &pk) != NULL) tracked = 1;
-    // 4) 父 uid 命中 trace_uid_group（与 filtering.h 口径一致）
+    if (bpf_map_lookup_elem(&common_list, &pk) != NULL) goto register_child;
     if (cf->trace_uid_group) {
-        if ((cf->trace_uid_group & GROUP_ROOT) && parent_uid == 0) tracked = 1;
-        if ((cf->trace_uid_group & GROUP_SYSTEM) && parent_uid == 1000) tracked = 1;
-        if ((cf->trace_uid_group & GROUP_SHELL) && parent_uid == 2000) tracked = 1;
-        if ((cf->trace_uid_group & GROUP_APP) && parent_uid >= 10000 && parent_uid <= 19999) tracked = 1;
-        if ((cf->trace_uid_group & GROUP_ISO) && parent_uid >= 99000 && parent_uid <= 99999) tracked = 1;
+        if ((cf->trace_uid_group & GROUP_ROOT) && parent_uid == 0) goto register_child;
+        if ((cf->trace_uid_group & GROUP_SYSTEM) && parent_uid == 1000) goto register_child;
+        if ((cf->trace_uid_group & GROUP_SHELL) && parent_uid == 2000) goto register_child;
+        if ((cf->trace_uid_group & GROUP_APP) && parent_uid >= 10000 && parent_uid <= 19999) goto register_child;
+        if ((cf->trace_uid_group & GROUP_ISO) && parent_uid >= 99000 && parent_uid <= 99999) goto register_child;
     }
-    if (!tracked) return 0;
+    return 0;
 
-    bpf_map_update_elem(&child_parent_map, &child_tgid, &parent_tgid, BPF_ANY);
+register_child:
+    bpf_map_update_elem(&child_parent_map, &child_key, &parent_tgid, BPF_ANY);
     return 0;
 }
