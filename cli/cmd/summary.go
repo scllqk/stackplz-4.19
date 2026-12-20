@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"stackplz/user/event"
 	"strconv"
 	"strings"
 )
@@ -26,6 +27,7 @@ type summaryAgg struct {
 	pcs          map[string]int
 	paths        map[string]int
 	tsMin, tsMax uint64
+	maps         *event.MapsResolver
 }
 
 func newSummaryAgg(file string) *summaryAgg {
@@ -219,6 +221,20 @@ func splitSummaryKey(k string) (string, string) {
 	return k, ""
 }
 
+func (a *summaryAgg) resolvedSuffix(addr string) string {
+	if a.maps == nil {
+		return ""
+	}
+	u, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(addr), "0x"), 16, 64)
+	if err != nil {
+		return ""
+	}
+	if s := a.maps.ResolveAddr(u); s != "" {
+		return "  [maps: " + s + "]"
+	}
+	return ""
+}
+
 func (a *summaryAgg) printSummary(top int) {
 	if top <= 0 {
 		top = 15
@@ -232,12 +248,12 @@ func (a *summaryAgg) printSummary(top int) {
 	fmt.Printf("-- top lr:\n")
 	for _, kv := range topNSummary(a.lrs, top) {
 		addr, off := splitSummaryKey(kv.K)
-		fmt.Printf("  %8d  %s  %s\n", kv.V, addr, off)
+		fmt.Printf("  %8d  %s  %s%s\n", kv.V, addr, off, a.resolvedSuffix(addr))
 	}
 	fmt.Printf("-- top pc:\n")
 	for _, kv := range topNSummary(a.pcs, top) {
 		addr, off := splitSummaryKey(kv.K)
-		fmt.Printf("  %8d  %s  %s\n", kv.V, addr, off)
+		fmt.Printf("  %8d  %s  %s%s\n", kv.V, addr, off, a.resolvedSuffix(addr))
 	}
 	fmt.Printf("-- top paths:\n")
 	for _, kv := range topNSummary(a.paths, top) {
@@ -306,7 +322,7 @@ func printSummaryDiff(a, b *summaryAgg, top int) {
 	}
 	for _, d := range ld {
 		addr, off := splitSummaryKey(d.K)
-		fmt.Printf("  %+8d  (%d -> %d)  %s  %s\n", d.D, d.A, d.B, addr, off)
+		fmt.Printf("  %+8d  (%d -> %d)  %s  %s%s\n", d.D, d.A, d.B, addr, off, a.resolvedSuffix(addr))
 	}
 }
 
@@ -318,23 +334,40 @@ func absInt(v int) int {
 }
 
 // runSummaryCmd 是 --summary 的入口：读日志 → 输出聚合；--summary-diff 再输出对比。
-func runSummaryCmd(file, diff string, top int) error {
+func runSummaryCmd(file, diff string, top int, mapsPath string) error {
 	if file == "" {
 		return fmt.Errorf("--summary needs a log file")
 	}
 	if top <= 0 {
 		top = 15
 	}
+	if mapsPath == "" {
+		cand := file + ".maps.json"
+		if _, serr := os.Stat(cand); serr == nil {
+			mapsPath = cand
+		}
+	}
+	var resolver *event.MapsResolver
+	if mapsPath != "" {
+		r, err := event.LoadMapsSnapshot(mapsPath)
+		if err != nil {
+			return fmt.Errorf("load maps snapshot %s failed: %w", mapsPath, err)
+		}
+		resolver = r
+		fmt.Printf("== maps snapshot %s (%d segments)\n", mapsPath, resolver.Count())
+	}
 	a, err := parseSummaryFile(file)
 	if err != nil {
 		return err
 	}
+	a.maps = resolver
 	a.printSummary(top)
 	if diff != "" {
 		b, err := parseSummaryFile(diff)
 		if err != nil {
 			return err
 		}
+		b.maps = resolver
 		printSummaryDiff(a, b, top)
 	}
 	return nil

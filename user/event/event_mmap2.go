@@ -9,11 +9,14 @@ import (
     "io"
     "io/ioutil"
     "log"
+    "sort"
     "stackplz/user/common"
     "stackplz/user/config"
     "stackplz/user/util"
+    "strconv"
     "strings"
     "sync"
+    "time"
 
     "golang.org/x/exp/slices"
 )
@@ -24,6 +27,8 @@ type LibInfo struct {
     EndAddr  uint64
     LibPath  string
     LibName  string
+    Perms    string
+    IsAnon   bool
 }
 
 func (this *LibInfo) Clone() LibInfo {
@@ -33,7 +38,62 @@ func (this *LibInfo) Clone() LibInfo {
     info.EndAddr = this.EndAddr
     info.LibPath = this.LibPath
     info.LibName = this.LibName
+    info.Perms = this.Perms
+    info.IsAnon = this.IsAnon
     return info
+}
+
+// parseMapsLine parses one /proc/<pid>/maps line.
+// Anonymous mappings have no pathname (5 fields) — the old Fscanf format with
+// 7 conversions rejected them, causing all anonymous/VMP addresses to become NOTFOUND.
+func parseMapsLine(line string) (start, end, offset, inode uint64, perms, dev, path string, ok bool) {
+    fields := strings.Fields(line)
+    if len(fields) < 5 {
+        return
+    }
+    dash := strings.IndexByte(fields[0], '-')
+    if dash <= 0 || dash >= len(fields[0])-1 {
+        return
+    }
+    var err error
+    start, err = strconv.ParseUint(fields[0][:dash], 16, 64)
+    if err != nil {
+        return
+    }
+    end, err = strconv.ParseUint(fields[0][dash+1:], 16, 64)
+    if err != nil {
+        return
+    }
+    perms = fields[1]
+    offset, err = strconv.ParseUint(fields[2], 16, 64)
+    if err != nil {
+        return
+    }
+    dev = fields[3]
+    inode, err = strconv.ParseUint(fields[4], 10, 64)
+    if err != nil {
+        return
+    }
+    if len(fields) > 5 {
+        path = strings.Join(fields[5:], " ")
+    }
+    ok = true
+    return
+}
+
+// mapLabel formats a maps segment for symbolization:
+//   - anonymous (empty path) -> anon@0x<start>(<perms>), offset relative to mapping start
+//   - bracket pseudo mappings ([anon:...], [heap], [stack]) -> <label>(<perms>)
+//   - file-backed -> basename, offset = file offset + (addr - start)
+func mapLabel(path, perms string, start uint64) (label string, isAnon bool) {
+    if path == "" {
+        return fmt.Sprintf("anon@0x%x(%s)", start, perms), true
+    }
+    if strings.HasPrefix(path, "[") {
+        return fmt.Sprintf("%s(%s)", path, perms), true
+    }
+    parts := strings.Split(path, "/")
+    return parts[len(parts)-1], false
 }
 
 func (this *LibInfo) ParseLib() {
@@ -64,6 +124,9 @@ func (this *MapsHelper) GetRegionInfo(pid_maps *ProcMaps, addr uint64) string {
         for _, lib_info := range lib_infos {
             if addr >= lib_info.BaseAddr && addr < lib_info.EndAddr {
                 offset := lib_info.Off + (addr - lib_info.BaseAddr)
+                if lib_info.IsAnon {
+                    offset = addr - lib_info.BaseAddr
+                }
                 info = fmt.Sprintf("0x%x <%s + 0x%x>", addr, lib_info.LibName, offset)
             }
         }
@@ -87,6 +150,7 @@ type MapsHelper struct {
     logger           *log.Logger
     pid_maps         map[uint32]*ProcMaps
     child_parent_map map[uint32]uint32
+    last_refresh     map[uint32]time.Time
 }
 
 func NewMapsHelper() *MapsHelper {
@@ -102,6 +166,7 @@ func (this *MapsHelper) SetLogger(logger *log.Logger) {
 func (this *MapsHelper) InitMap() {
     this.pid_maps = make(map[uint32]*ProcMaps)
     this.child_parent_map = make(map[uint32]uint32)
+    this.last_refresh = make(map[uint32]time.Time)
 }
 func (this *MapsHelper) FindLib(pid uint32) (ProcMaps, error) {
     maps_lock.Lock()
@@ -246,15 +311,6 @@ func (this *MapsHelper) ParseMaps(pid uint32, del_old bool) error {
     if err != nil {
         return fmt.Errorf("Error when opening file:%v", err)
     }
-    var (
-        seg_start  uint64
-        seg_end    uint64
-        permission string
-        seg_offset uint64
-        device     string
-        inode      uint64
-        seg_path   string
-    )
 
     if del_old {
         this.pid_maps[pid] = &ProcMaps{}
@@ -266,51 +322,86 @@ func (this *MapsHelper) ParseMaps(pid uint32, del_old bool) error {
     }
     pid_maps := this.pid_maps[pid]
     for _, line := range strings.Split(string(content), "\n") {
-        reader := strings.NewReader(line)
-        n, err := fmt.Fscanf(reader, "%x-%x %s %x %s %d %s", &seg_start, &seg_end, &permission, &seg_offset, &device, &inode, &seg_path)
-        if err == nil && n == 7 {
-            if seg_path == "" {
-                seg_path = fmt.Sprintf("UNNAMED_0x%x", seg_start)
-            }
-            new_info := LibInfo{
-                BaseAddr: seg_start,
-                Off:      seg_offset,
-                EndAddr:  seg_end,
-                LibPath:  seg_path,
-            }
-            new_info.ParseLib()
+        seg_start, seg_end, seg_offset, _, permission, _, seg_path, ok := parseMapsLine(line)
+        if !ok {
+            continue
+        }
+        label, is_anon := mapLabel(seg_path, permission, seg_start)
+        key := seg_path
+        lib_path := seg_path
+        if is_anon && key == "" {
+            key = label
+            lib_path = label
+        }
+        new_info := LibInfo{
+            BaseAddr: seg_start,
+            Off:      seg_offset,
+            EndAddr:  seg_end,
+            LibPath:  lib_path,
+            LibName:  label,
+            Perms:    permission,
+            IsAnon:   is_anon,
+        }
 
-            base_list, ok := (*pid_maps)[seg_path]
-            if ok {
-                // 注意基址列表去重 做成列表的原因是...
-                has_find := false
-                for _, info := range base_list {
-                    if info.BaseAddr == new_info.BaseAddr {
-                        has_find = true
-                        break
-                    }
+        base_list, ok := (*pid_maps)[key]
+        if ok {
+            // 注意基址列表去重 做成列表的原因是...
+            has_find := false
+            for _, info := range base_list {
+                if info.BaseAddr == new_info.BaseAddr {
+                    has_find = true
+                    break
                 }
-                if !has_find {
-                    base_list = append(base_list, new_info)
-                    (*pid_maps)[seg_path] = base_list
-                }
-            } else {
-                (*pid_maps)[seg_path] = []LibInfo{new_info}
             }
+            if !has_find {
+                base_list = append(base_list, new_info)
+                (*pid_maps)[key] = base_list
+            }
+        } else {
+            (*pid_maps)[key] = []LibInfo{new_info}
         }
     }
     this.pid_maps[pid] = pid_maps
+    if this.last_refresh == nil {
+        this.last_refresh = make(map[uint32]time.Time)
+    }
+    this.last_refresh[pid] = time.Now()
     return nil
 }
 
 func (this *MapsHelper) UpdatePidList(pid uint32) {
     // uprobe syscall 初始化
+    maps_lock.Lock()
+    defer maps_lock.Unlock()
     for _, v := range pid_list {
         if v == pid {
             return
         }
     }
     pid_list = append(pid_list, pid)
+}
+
+// KnownPids 返回目前见过的所有目标 pid（用于关闭时写 maps 快照）。
+func KnownPids() []uint32 {
+    maps_lock.Lock()
+    defer maps_lock.Unlock()
+    seen := map[uint32]bool{}
+    for _, pid := range pid_list {
+        if pid > 0 {
+            seen[pid] = true
+        }
+    }
+    for pid := range maps_helper.pid_maps {
+        if pid > 0 {
+            seen[pid] = true
+        }
+    }
+    out := make([]uint32, 0, len(seen))
+    for pid := range seen {
+        out = append(out, pid)
+    }
+    sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+    return out
 }
 
 func (this *MapsHelper) UpdateMaps(event *Mmap2Event) {
@@ -366,28 +457,42 @@ func (this *MapsHelper) GetOffset(pid uint32, addr uint64) (info string) {
         // 一般不会进入这个分支
         err := this.ParseMaps(pid, false)
         if err != nil {
-            return fmt.Sprintf("UNNKOWN + 0x%x", addr)
+            return fmt.Sprintf("UNKNOWN + 0x%x", addr)
         }
         pid_maps, ok = this.pid_maps[pid]
         if !ok {
-            return fmt.Sprintf("UNNKOWN + 0x%x", addr)
+            return fmt.Sprintf("UNKNOWN + 0x%x", addr)
         }
     }
-    // 这里的计算是以库的每个段都是前后连续为前提的，暂时就这样
-    // 但是实际上确实存在一些奇怪的操作
-    // 1. 不连续的段
-    // 2. 两个或者多个同名/同路径的库存在于maps中
-    // 3. 其他...
-    // 全部遍历是一种低效的写法，但是暂时没有更好的想法，就这样
-    // 一定要优化那么应该在每次 pid_maps 变更的时候就进行排序 并按照基址大小插入
-    var off_list []string = []string{}
-    for _, lib_infos := range *pid_maps {
-        for _, lib_info := range lib_infos {
-            if addr >= lib_info.BaseAddr && addr < lib_info.EndAddr {
-                offset := lib_info.Off + (addr - lib_info.BaseAddr)
-                off_info := fmt.Sprintf("%s + 0x%x", lib_info.LibName, offset)
-                if !slices.Contains(off_list, off_info) {
-                    off_list = append(off_list, off_info)
+    collect := func(pm *ProcMaps) []string {
+        var off_list []string
+        // 这里的计算是以库的每个段都是前后连续为前提的，暂时就这样
+        // 一定要优化那么应该在每次 pid_maps 变更的时候就进行排序 并按照基址大小插入
+        for _, lib_infos := range *pm {
+            for _, lib_info := range lib_infos {
+                if addr >= lib_info.BaseAddr && addr < lib_info.EndAddr {
+                    offset := lib_info.Off + (addr - lib_info.BaseAddr)
+                    if lib_info.IsAnon {
+                        // 匿名段没有文件偏移概念：相对映射起点
+                        offset = addr - lib_info.BaseAddr
+                    }
+                    off_info := fmt.Sprintf("%s + 0x%x", lib_info.LibName, offset)
+                    if !slices.Contains(off_list, off_info) {
+                        off_list = append(off_list, off_info)
+                    }
+                }
+            }
+        }
+        return off_list
+    }
+    off_list := collect(pid_maps)
+    if len(off_list) == 0 {
+        // 缓存 maps 过期（JIT/VMP 在启动后新 mmap）：节流 300ms 重新读取 maps 再试
+        last := this.last_refresh[pid]
+        if time.Since(last) >= 300*time.Millisecond {
+            if err := this.ParseMaps(pid, true); err == nil {
+                if pm2, ok2 := this.pid_maps[pid]; ok2 {
+                    off_list = collect(pm2)
                 }
             }
         }

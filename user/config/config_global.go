@@ -102,6 +102,10 @@ type GlobalConfig struct {
 	SummaryTop  int
 	// ReadyFile 在 "start N modules" 之后写就绪 JSON（--ready-file）
 	ReadyFile string
+	// MapsOut 启动/关闭时写 /proc/<pid>/maps 快照 JSON（--maps-out），供离线 summary 解析匿名/VMP 地址
+	MapsOut string
+	// SummaryMaps 离线 summary 使用的 maps 快照路径（--summary-maps；空则自动探测 <log>.maps.json）
+	SummaryMaps string
 	// LockFile 单实例互斥锁路径（--lock-file，空字符串禁用）；防止两个实例抢同一 raw tracepoint
 	LockFile    string
 	ConfigFiles []string

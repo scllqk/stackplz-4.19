@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"sort"
 	"stackplz/assets"
 	"stackplz/user/config"
 	"stackplz/user/event"
@@ -121,7 +122,7 @@ var rootCmd = &cobra.Command{
 func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	// --summary 是离线日志汇总模式：不需要 root / BPF，不加载任何模块
 	if gconfig.SummaryFile != "" {
-		if err := runSummaryCmd(gconfig.SummaryFile, gconfig.SummaryDiff, gconfig.SummaryTop); err != nil {
+		if err := runSummaryCmd(gconfig.SummaryFile, gconfig.SummaryDiff, gconfig.SummaryTop, gconfig.SummaryMaps); err != nil {
 			fmt.Fprintf(os.Stderr, "summary: %v\n", err)
 			os.Exit(1)
 		}
@@ -610,6 +611,14 @@ func runFunc(command *cobra.Command, args []string) {
 		if gconfig.ReadyFile != "" {
 			writeReadyFile(gconfig.ReadyFile, int(runMods))
 		}
+		if gconfig.MapsOut != "" {
+			pids := collectSnapshotPids()
+			if n, err := event.WriteMapsSnapshot(gconfig.MapsOut, "start", pids); err != nil {
+				Logger.Printf("maps snapshot start failed: %v", err)
+			} else {
+				Logger.Printf("maps snapshot saved -> %s (phase=start pids=%d)", gconfig.MapsOut, n)
+			}
+		}
 		go func() {
 			scanner := bufio.NewScanner(os.Stdin)
 			for {
@@ -643,6 +652,13 @@ func runFunc(command *cobra.Command, args []string) {
 		}
 	}
 	wg.Wait()
+	if gconfig.MapsOut != "" {
+		if n, err := event.WriteMapsSnapshot(gconfig.MapsOut, "close", event.KnownPids()); err != nil {
+			Logger.Printf("maps snapshot close failed: %v", err)
+		} else if n > 0 {
+			Logger.Printf("maps snapshot saved -> %s (phase=close pids=%d)", gconfig.MapsOut, n)
+		}
+	}
 	// 关闭打开的dump文件
 	mconfig.DumpClose()
 	os.Exit(0)
@@ -892,11 +908,71 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&gconfig.SummaryDiff, "summary-diff", "", "offline: compare the summary with a second log")
 	rootCmd.PersistentFlags().IntVar(&gconfig.SummaryTop, "summary-top", 15, "offline: top N entries in summary output")
 	rootCmd.PersistentFlags().StringVar(&gconfig.ReadyFile, "ready-file", "", "write a JSON readiness file after modules started")
+	rootCmd.PersistentFlags().StringVar(&gconfig.MapsOut, "maps-out", "", "write /proc/<pid>/maps snapshot JSON at start and close (offline --summary symbolization)")
+	rootCmd.PersistentFlags().StringVar(&gconfig.SummaryMaps, "summary-maps", "", "offline summary: maps snapshot JSON (default: auto-detect <log>.maps.json)")
 	rootCmd.PersistentFlags().StringVar(&gconfig.LockFile, "lock-file", "/data/local/tmp/.stackplz.lock", "flock path preventing concurrent tracers sharing the raw tracepoint (empty string disables)")
 }
 
 // FindPidsByUid 扫描 /proc/<pid>/status 找出属于指定 uid 的所有进程。
 // -u 场景下原实现只加 APK 目录，不会像 -p 那样读 maps，导致 uprobe 找不到系统库。
+func collectSnapshotPids() []uint32 {
+	seen := map[uint32]bool{}
+	add := func(pids []uint32) {
+		for _, pid := range pids {
+			if pid > 0 {
+				seen[pid] = true
+			}
+		}
+	}
+	add(mconfig.PidWhitelist)
+	for _, uid := range mconfig.UidWhitelist {
+		add(FindPidsByUid(uid))
+	}
+	if gconfig.Iso || (mconfig.TraceGroup&util.GROUP_ISO) != 0 {
+		add(FindPidsByUidRange(90000, 99999))
+	}
+	out := make([]uint32, 0, len(seen))
+	for pid := range seen {
+		out = append(out, pid)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func FindPidsByUidRange(lo, hi uint32) []uint32 {
+	var pid_list []uint32
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return pid_list
+	}
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		content, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(content), "\n") {
+			if !strings.HasPrefix(line, "Uid:") {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if v, err := strconv.ParseUint(fields[1], 10, 32); err == nil && uint32(v) >= lo && uint32(v) <= hi {
+					pid_list = append(pid_list, uint32(pid))
+				}
+			}
+			break
+		}
+	}
+	return pid_list
+}
+
 func FindPidsByUid(uid uint32) []uint32 {
 	var pid_list []uint32
 	dirs, err := os.ReadDir("/proc")
