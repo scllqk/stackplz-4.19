@@ -294,7 +294,7 @@ func (this *ContextEvent) ParseContextStack() (err error) {
 			// （[sp, sp+dyn)），读不到 ELF 头，Unwind() 第一帧就会失败（表现为 0 帧）。
 			// --jstack 配合 --kill/--tkill SIGSTOP：BPF 在事件点发 SIGSTOP，这里先等目标
 			// 真正进入停止态再做远程解栈，避免读到已经变化的栈/ART 元数据。
-			if this.mconf.JavaStack && (this.mconf.KillSignal == uint32(syscall.SIGSTOP) || this.mconf.TKillSignal == uint32(syscall.SIGSTOP)) {
+			if this.mconf.JavaStack && (this.EventId == SYSCALL_ENTER || this.EventId == UPROBE_ENTER) && (this.mconf.KillSignal == uint32(syscall.SIGSTOP) || this.mconf.TKillSignal == uint32(syscall.SIGSTOP)) {
 				waitTargetStoppedForJstack(this.Pid, this.Tid, this.logger, this.mconf.Debug)
 			}
 			this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)

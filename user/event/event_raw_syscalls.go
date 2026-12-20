@@ -40,7 +40,9 @@ func (this *SyscallEvent) ParseEvent() (IEventStruct, error) {
 func (this *SyscallEvent) ParseContext() (err error) {
     // 先注册恢复：即使 ParseContextStack 内部出错/panic，--auto 也必须把被
     // SIGSTOP 冻结的目标放行，不能把 App 永久挂住。
-    if this.mconf.AutoResume {
+    // BPF 只在 syscall enter 侧发 SIGSTOP，exit 侧不重复发信号也不应提前
+    // SIGCONT（避免与其他线程 worker 的冻结/解栈竞争）。
+    if this.mconf.AutoResume && this.EventId == SYSCALL_ENTER {
         defer LetItResume(this.Pid)
     }
     this.ReadArg(&this.NR)
