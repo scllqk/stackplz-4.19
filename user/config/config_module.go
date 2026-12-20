@@ -802,35 +802,37 @@ type ModuleConfig struct {
 
 	ArgFilterRule []ArgFilter
 
-	TraceGroup  uint32
-	KillSignal  uint32
-	TKillSignal uint32
-	UnwindStack bool
-	ManualStack bool
-	StackSize   uint32
+	TraceGroup         uint32
+	KillSignal         uint32
+	TKillSignal        uint32
+	UnwindStack        bool
+	ManualStack        bool
+	StackSize          uint32
 	StackFallback      bool
 	StackFallbackForce bool
 	Marker             string
-	ShowRegs    bool
-	GetOff      bool
-	RegName     string
-	ExternalBTF string
-	Is32Bit     bool
-	Buffer      uint32
-	MaxOp       uint32
-	BrkPid      int
-	BrkAddr     uint64
-	BrkLen      uint64
-	BrkLimit    uint64
-	BrkType     uint32
-	BrkKernel   bool
-	Color       bool
-	DumpHandle  *os.File
-	FmtJson     bool
-	DumpHex     bool
-	ShowPC      bool
-	ShowTime    bool
-	ShowUid     bool
+	ShowRegs           bool
+	GetOff             bool
+	RegName            string
+	ExternalBTF        string
+	Is32Bit            bool
+	// Arch32Reason 记录自动检测到 32 位目标的原因（非空时 root 会打印一行确认）
+	Arch32Reason string
+	Buffer       uint32
+	MaxOp        uint32
+	BrkPid       int
+	BrkAddr      uint64
+	BrkLen       uint64
+	BrkLimit     uint64
+	BrkType      uint32
+	BrkKernel    bool
+	Color        bool
+	DumpHandle   *os.File
+	FmtJson      bool
+	DumpHex      bool
+	ShowPC       bool
+	ShowTime     bool
+	ShowUid      bool
 
 	Name            string
 	StackUprobeConf *StackUprobeConfig
@@ -843,6 +845,63 @@ func NewModuleConfig() *ModuleConfig {
 	config.TraceGroup = util.GROUP_NONE
 	// 虽然会通过全局配置进程覆盖 但是还是做好在初始化时就进行默认赋值
 	return config
+}
+
+// detect32BitTarget 在 -p/-n/-u 目标中探测 32 位进程/包。
+// 只要命中的运行进程或目标包为 32 位，就切换到 aarch32 syscall 表（与历史 -p 行为一致：
+// 单个实例只使用一张全局表；混合 32/64 目标请分开追踪）。
+func (this *ModuleConfig) detect32BitTarget(gconfig *GlobalConfig) string {
+	for _, pid := range this.PidWhitelist {
+		if pid > 0 && util.Is32BitProcess(int(pid)) {
+			return fmt.Sprintf("pid=%d ELF32", pid)
+		}
+	}
+	var uidNoProc []uint32
+	for _, uid := range this.UidWhitelist {
+		if uid == 0 || uid == 1000 || uid == 2000 {
+			continue
+		}
+		if uid >= 90000 && uid <= 99999 {
+			// isolated uid 可能混合 32/64，包名也无法解析；保留 --force-arch32 手动覆盖
+			continue
+		}
+		found, has32 := util.ScanUidProcesses(uid)
+		if has32 {
+			return fmt.Sprintf("uid=%d running ELF32 process", uid)
+		}
+		if !found {
+			uidNoProc = append(uidNoProc, uid)
+		}
+	}
+	checked := map[string]bool{}
+	checkPkg := func(name string) string {
+		if name == "" || checked[name] {
+			return ""
+		}
+		checked[name] = true
+		if util.PackagePrimarily32Bit(name) {
+			return fmt.Sprintf("package=%s primaryCpuAbi=32-bit", name)
+		}
+		return ""
+	}
+	for _, name := range this.PkgNamelist {
+		if r := checkPkg(name); r != "" {
+			return r
+		}
+	}
+	if len(uidNoProc) > 0 {
+		pis := util.Get_PackageInfos()
+		for _, uid := range uidNoProc {
+			ok, info := pis.FindPackageByUid(uid)
+			if !ok {
+				continue
+			}
+			if r := checkPkg(info.Name); r != "" {
+				return r
+			}
+		}
+	}
+	return ""
 }
 
 func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
@@ -865,20 +924,18 @@ func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
 	this.GetOff = gconfig.GetOff
 	this.Debug = gconfig.Debug
 	this.Is32Bit = false
-	// -p 指定了 32 位进程时切换到 ARM32 系统调用表（write=4/openat=322 等）
-	// --force-arch32 用于在 64 位进程上验证 ARM32 的数据布局（32 位 uprobe 被内核禁用）
+	this.Arch32Reason = ""
+	// 32 位目标自动切换到 ARM32 系统调用表/寄存器布局：
+	//   -p / 运行中的 -n 包进程：按 /proc/<pid>/exe ELF class 判断
+	//   -u / 尚未启动的 -n 包：按运行中进程 uid 扫描 + dumpsys primaryCpuAbi
+	// --force-arch32 用于强制覆盖（如 32 位 isolated service 无法从包名推断时）
 	if gconfig.ForceArch32 {
 		this.Is32Bit = true
 		SetArch32(true)
-	} else if gconfig.Pid != "" {
-		for _, item := range strings.Split(gconfig.Pid, ",") {
-			pid, err := strconv.Atoi(strings.TrimSpace(item))
-			if err == nil && pid > 0 && util.Is32BitProcess(pid) {
-				this.Is32Bit = true
-				SetArch32(true)
-				break
-			}
-		}
+	} else if reason := this.detect32BitTarget(gconfig); reason != "" {
+		this.Is32Bit = true
+		SetArch32(true)
+		this.Arch32Reason = reason
 	}
 	this.Color = gconfig.Color
 	this.FmtJson = gconfig.FmtJson

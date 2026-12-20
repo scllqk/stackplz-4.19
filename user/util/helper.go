@@ -478,3 +478,71 @@ func Is32BitProcess(pid int) bool {
 	}
 	return header[4] == 1 // ELFCLASS32
 }
+
+// ScanUidProcesses 扫描 /proc 判断指定 uid 是否有进程、其中是否有 32 位进程。
+// 用于 -u / -n 场景自动切 ARM32 syscall 表（原先只有 -p 会检查 ELF class）。
+func ScanUidProcesses(uid uint32) (found bool, has32 bool) {
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return false, false
+	}
+	self := os.Getpid()
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		content, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		if err != nil {
+			continue
+		}
+		matched := false
+		for _, line := range strings.Split(string(content), "\n") {
+			if !strings.HasPrefix(line, "Uid:") {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if v, err := strconv.ParseUint(fields[1], 10, 32); err == nil && uint32(v) == uid {
+					matched = true
+				}
+			}
+			break
+		}
+		if !matched {
+			continue
+		}
+		found = true
+		if pid != self && Is32BitProcess(pid) {
+			return true, true
+		}
+	}
+	return found, false
+}
+
+// PackagePrimarily32Bit 通过 dumpsys package 读 primaryCpuAbi 判断包是否以 32 位 ABI 运行。
+// 用于 -n 指定包尚未启动（或仅指定安装包）时的 32 位 syscall 表自动选择。
+func PackagePrimarily32Bit(pkg string) bool {
+	if pkg == "" {
+		return false
+	}
+	out, err := RunCommand("dumpsys", "package", pkg)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "primaryCpuAbi=") {
+			continue
+		}
+		abi := strings.Trim(strings.TrimPrefix(line, "primaryCpuAbi="), "\"")
+		if i := strings.IndexAny(abi, " \t"); i >= 0 {
+			abi = abi[:i]
+		}
+		return abi == "armeabi" || abi == "armeabi-v7a"
+	}
+	return false
+}
