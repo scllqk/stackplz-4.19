@@ -5,7 +5,7 @@
 （基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
 在 Android 14（API 34）上真机验证。
 
-- 当前 main：**v1.5.0 待发布**（单实例 flock、`-n/-u` 32 位自动识别、`--maps-out` 快照/匿名符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`、`--summary-export-config` 轻量导出、`--mem-stats` 内存诊断）
+- 当前 main：**v1.5.0 待发布**（单实例 flock、`-n/-u` 32 位自动识别 + `--iso` isolated ELF 自动切表（混合架构报错）、`-s all` 修复、`--maps-out` 快照/匿名符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`、`--summary-export-config` 轻量导出、`--mem-stats` 内存诊断、`--brk` 多架构基址修复）
 - 最新发布：**v1.4.0**（2026-12-20）
 - 发布页：[Releases · v1.4.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.4.0)
   - 资产：`stackplz-mystic`（arm64 可执行，~9.6 MB）+ `SHA256SUMS`；`stackplz-mystic` SHA256 `c15f589fabeff305038290e674237c295de0aa997ce6d14b70127d218b344659`
@@ -129,7 +129,7 @@ v1.4.0 只有 `-p` 会读 `/proc/<pid>/exe` ELF class 切 aarch32 表；现在�
 - `-p`、已运行的 `-n` 包进程：按 ELF class 判断；
 - `-u`（及尚未运行的包）：扫描运行中进程的 uid（`-u 10161` 命中 32 位进程即切换）或回退 `dumpsys package <pkg>` 的 `primaryCpuAbi=armeabi*`；
 - 命中时日志打印 `arch auto: 32-bit target detected (<reason>) -> aarch32 syscall table`；
-- 32 位 isolated service（`--iso`，无法从包名/uid 推断）或混合 32/64 目标仍用 `--force-arch32` 手动指定（单个实例共用一张全局表）。
+- `--iso` / `-n iso` / `-u 90000-99999`：扫描运行中的 isolated 进程 `/proc/<pid>/exe` ELF class；全 32 位自动切 aarch32、全 64 位保持 aarch64；**混合 32/64 isolated 进程时报错要求 `--force-arch32`**（单个实例共用一张全局表/寄存器布局）。`--force-arch32` 覆盖时日志打印 `arch force: --force-arch32 -> aarch32 syscall table`。
 
 ### maps 快照 + 匿名/VMP 符号化
 
@@ -166,6 +166,14 @@ v1.4.0 只有 `-p` 会读 `/proc/<pid>/exe` ELF class 切 aarch32 表；现在�
   - `GODEBUG=madvdontneed=1`：RSS T0/T15/T30/T45/T60 = 46.4/61.0/80.6/96.7/101.1 MB（t60 RSS 97.8MB，t70 102.1MB），比默认低 ~44–48MB；稳态仍增长（Go live heap ~20–32MB + 其它 ~50MB 常驻）。
   - 结论：`--stack` RSS 高水位主要是 **Go 堆峰值与惰性回收页**（以及 --stack 的分配 churn），不是 unwindstack/bionic 原生泄漏主导；暂不改 unwinddaemon。可用 `GODEBUG=madvdontneed=1` 作为低成本运行缓解（或后续在构建/运行时默认化 + 降低 GOGC/队列峰值的调优）；`--mem-stats` 开启本身只加一行 stderr，不影响离线 `--summary`。
 - `pss_anon_kb/pss_file_kb` 在该 4.19 设备 `smaps_rollup` 无此字段时恒 0；`lazyfree_kb` 实测 t20–40 ≈ 8.5–9.1MB。
+
+### 32 位 `-s all` 修复 + `--iso` 自动识别 + 覆盖补测（v1.5.0）
+
+- **`-s all` 修复**：`Parse_SysWhitelist` 在 `TraceMode==TRACE_ALL` 时不再因 `len(PointArgs)==0` 把 `Enable=false`；module 对 `TRACE_ALL` 本来就走 `GetAllPoints()`（active arch 表）。启动日志改为 `hook syscall count:all (397)`（aarch32）/`all (306)`（aarch64），不再误导为 0。
+  - 实测（`e179a92`）：`-p 13222 -s all`（32 位）ready=16s、`hook syscall count:all (397)`、start 1 modules、exit=0；`-p 1547 -s all`（32 位 audioserver）与 `-p 29912 -s all`（64 位）均 ready/exit=0；zzbank 2s 抓到 6,998 行/2.8MB 事件，确认 TRACE_ALL 实际出事件。
+- **`--iso` 自动识别**：`detect32BitTarget` 新增 isolated 扫描（`util.ScanIsolatedProcesses`：遍历 `/proc/*/status` 的 Uid 90000–99999，读 `/proc/<pid>/exe` ELF class）；`-u 90000-99999` 也走同一扫描；混合 32/64 时 `Arch32Err` 由 root 直接报错退出；`--force-arch32` 添加 `arch force` 日志。
+  - 实测：`--iso -s %antidebug` → `arch auto: 32-bit target detected (isolated uid=99000 pid=13190 ELF32)`、hook 38、ready=15s、exit=0；`-u 99000` 同样；`--iso --force-arch32` → `arch force: --force-arch32 -> aarch32 syscall table`、hook 38、exit=0；临时起 `su 99002 sleep`（ELF64）模拟混合 → exit=1 `Error: mixed 32/64-bit isolated processes detected (32-bit pid=13190 uid=99000, 64-bit pid=22423 uid=99002); ... use --force-arch32 or narrow with -u/-p`。
+- **覆盖补测**：`-c tests/config_syscall_test.json` 目标 zzbank → `hook syscall count:3`、ready=15s、recvfrom 等事件、exit=0；uprobe 配置 `libc.so __openat` + `str x1` + `filter w:/proc` 对 `sh` 循环进程 → ready=4s、5,291 条 `__openat(path=/proc/stat)`、exit=0；`--brk '0x<sp-16>:w' --brk-len 8` 写监视点 → `type=2 len=8`、`hits=1 lost=0`、exit=0。
 
 ### `--brk <lib>+0x<off>` 多架构 lib 基址修复（v1.5.0）
 
@@ -237,7 +245,7 @@ fallback(no-fp stack scan, 2 candidates):
 
 ### `--iso` 说明
 
-`--iso`（等价 `-n iso`）的 kernel `GROUP_ISO` 覆盖 uid 99000-99999（zygote fork 的 isolated service 每次 uid 变化也能覆盖），无需再手写 `-u 99000-99999`；只是没有包名可解析 maps 路径（root.go 已对 90000-99999 跳过包解析）。
+`--iso`（等价 `-n iso`）的 kernel `GROUP_ISO` 覆盖 uid 99000-99999（zygote fork 的 isolated service 每次 uid 变化也能覆盖），无需再手写 `-u 99000-99999`；只是没有包名可解析 maps 路径（root.go 已对 90000-99999 跳过包解析）。v1.5.0 起 `--iso` 会扫描运行中 isolated 进程 ELF class：全 32 位自动用 aarch32 表（如 webview uid 99000 pid 13190 日志 `arch auto: 32-bit target detected (isolated uid=99000 pid=13190 ELF32)`），全 64 位保持；若同时存在 32/64 位 isolated 进程则明确报错要求 `--force-arch32` 或用 `-u/-p` 收窄（单轮只能一套表）。
 
 ### v1.4.0 稳定性与正确性修复
 
@@ -257,7 +265,7 @@ fallback(no-fp stack scan, 2 candidates):
 - **限制**：该内核不支持在 32 位进程上创建 uprobe
   （`perf_uprobe ... operation not supported`，64 位正常），因此 32 位 App 只能做
   syscall 级追踪，函数级 hook 不可用。
-- 32 位自动识别（v1.5.0）：`-p`/`-n`/`-u` 目标若为运行中的 32 位进程，或目标包 `primaryCpuAbi=armeabi*`，自动切 aarch32 表并在日志打印 `arch auto: ...`；`--iso` 32 位或混合目标用 `--force-arch32` 强制覆盖。
+- 32 位自动识别（v1.5.0）：`-p`/`-n`/`-u` 目标若为运行中的 32 位进程，或目标包 `primaryCpuAbi=armeabi*`，自动切 aarch32 表并在日志打印 `arch auto: ...`；`--iso`/isolated uid 也会扫描运行中 isolated 进程 ELF class（全 32 自动切表，全 64 保持，混合报错要求 `--force-arch32`）；`--force-arch32` 可强制覆盖并打印 `arch force: ...`。
 - `-s` 名字必须用 aarch32 表名：`mmap`→`mmap2`、`newfstatat`→`fstatat64`。v1.4.0 起显式写 `mmap` 会干净报错（不再 panic），`%antidebug` 自动别名并仍挂 38 条。
 - `--force-arch32`：调试开关，在 64 位进程上强制走 32 位分支，用于验证
   ARM32 数据布局（例如 `il2cpp_string` 的 `+0xC`）。
@@ -413,7 +421,7 @@ CLI flag 与上游逐项对比无缺失（上游有的全部具备），并新�
 5. `--jstack` 在第三方 App 上可能被 ROM（`OplusAppListInterceptManager`）拦截，
    用 `system_server` 可正常验证（v1.4.0 已复验 `boot.oat` ART 帧）。
 6. `--maps-out` 只抓 `start` 与 `close` 两个时点（最多 64 个 pid）；SIGKILL 无 close 快照（仅 start），目标启动后新映射的进程需正常 SIGTERM 或被 `--getoff` 的 300ms 刷新捕获；快照用于离线解析地址，不是完整内存审计。
-7. 32 位自动识别依赖目标当前正在运行或 `dumpsys package` 的 `primaryCpuAbi`；`--iso` 隔离进程不会自动探测，需 `--force-arch32`。
+7. 32 位自动识别依赖目标当前正在运行或 `dumpsys package` 的 `primaryCpuAbi`；`--iso`/isolated uid 已自动扫描运行中 isolated 进程 ELF class，但同一轮同时存在 32/64 位 isolated 进程时会明确报错，需用 `--force-arch32` 或 `-u/-p` 收窄（单实例只能一套 syscall 表/寄存器布局）。
 8. `--summary` 耗时/时间桶统计依赖 `ts`（文本日志需 `--showtime`）；文本日志不支持 `event_id` 级配对以外的回退，未配对按 `unpaired_*` 返回；JSON 日志信息最全（含 Stack_str/ret）。`--summary-json` 的排行榜受 `--summary-top` 限制。
 9. `--summary-export-config` 只输出 `-s` 清单与 `--brk` 候选（不生成完整 `-c`，避免误导）；`--brk` 单次仅一个表达式且需要 `--brk-pid`；无 `lr_off/pc_off` 且无 maps 快照时 brk 候选为空。`--mem-stats` 仅在真实追踪模式生效（`--summary` 离线模式不启动），输出在 stderr。
 
@@ -442,7 +450,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
-| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址 |
+| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址；修复 `-s all` 被 `Enable=false` 禁用；`--iso`/isolated uid 32 位自动切表（混合报错）+ `--force-arch32` 日志 |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
