@@ -2,6 +2,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef const char* (*FPTR)(char*, void*, void*, void*);
 FPTR fptr = NULL;
@@ -93,8 +94,22 @@ const char* get_stackv2(char* dl_path, int pid, void* opt, void* unwind_buf, voi
         void* handle = stackplz_handle(dl_path);
         fptr2 = (FPTR2)dlsym(handle, "StackPlzV2");
         if (fptr2 == NULL) {
-            return "";
+            char* empty_result = (char*)malloc(1);
+            if (empty_result) {
+                empty_result[0] = '\0';
+            }
+            return empty_result;
         }
     }
     return (*fptr2)(pid, opt, unwind_buf, stack_buf);
+}
+
+/* libstackplz 的 StackPlz/StackPlzV2 用 malloc 返回字符串（每次解栈一份），
+ * Go 侧 C.GoString 拷贝后必须调用本函数释放，否则每事件泄漏数 KB（高负载 --stack RSS 持续上涨）。
+ * 本函数与 libstackplz 同进程同 bionic libc 堆。 */
+void stackplz_free(void* p)
+{
+    if (p != NULL) {
+        free(p);
+    }
 }

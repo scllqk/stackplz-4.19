@@ -15,3 +15,5 @@ const char* get_stackv2(char* dl_path, int pid, void* opt, void* unwind_buf, voi
 
 /* 探测 libstackplz.so 是否带 StackPlzV2（决定用新 ABI 还是旧 ABI） */
 int lib_has_stackv2(char* dl_path);
+
+void stackplz_free(void* p);

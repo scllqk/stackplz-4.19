@@ -32,15 +32,22 @@ func LibHasV2() bool {
 }
 
 func ParseStack(map_buffer string, opt *UnwindOption, ubuf *UnwindBuf) string {
+	libPathC := C.CString(LibPath)
+	defer C.stackplz_free(unsafe.Pointer(libPathC))
+	mapC := C.CString(map_buffer)
+	defer C.stackplz_free(unsafe.Pointer(mapC))
+	var stack_str *C.char
 	if LibHasV2() {
 		// 新库：UnwindOption 全字段 + 裸寄存器数组
-		stack_str := C.get_stack(C.CString(LibPath), C.CString(map_buffer), unsafe.Pointer(opt), unsafe.Pointer(&ubuf.Regs[0]), unsafe.Pointer(&ubuf.Data[0]))
-		return C.GoString(stack_str)
+		stack_str = C.get_stack(libPathC, mapC, unsafe.Pointer(opt), unsafe.Pointer(&ubuf.Regs[0]), unsafe.Pointer(&ubuf.Data[0]))
+	} else {
+		// 旧库：{reg_mask, show_pc} + UnwindBuf{abi, regs[33], size, dyn_size}
+		old := &unwindOptionOld{RegMask: opt.RegMask, ShowPC: opt.ShowPC}
+		stack_str = C.get_stack(libPathC, mapC, unsafe.Pointer(old), unsafe.Pointer(ubuf.GetLibArg()), unsafe.Pointer(&ubuf.Data[0]))
 	}
-	// 旧库：{reg_mask, show_pc} + UnwindBuf{abi, regs[33], size, dyn_size}
-	old := &unwindOptionOld{RegMask: opt.RegMask, ShowPC: opt.ShowPC}
-	stack_str := C.get_stack(C.CString(LibPath), C.CString(map_buffer), unsafe.Pointer(old), unsafe.Pointer(ubuf.GetLibArg()), unsafe.Pointer(&ubuf.Data[0]))
-	return C.GoString(stack_str)
+	s := C.GoString(stack_str)
+	C.stackplz_free(unsafe.Pointer(stack_str))
+	return s
 }
 
 // ParseStackV2 走 libstackplz.so 的 StackPlzV2（AndroidUnwinder + RemoteMaps + DexFiles），
@@ -49,8 +56,12 @@ func ParseStackV2(pid int, opt *UnwindOption, ubuf *UnwindBuf) string {
 	if !LibHasV2() {
 		return ""
 	}
-	stack_str := C.get_stackv2(C.CString(LibPath), C.int(pid), unsafe.Pointer(opt), unsafe.Pointer(&ubuf.Regs[0]), unsafe.Pointer(&ubuf.Data[0]))
-	return C.GoString(stack_str)
+	libPathC := C.CString(LibPath)
+	defer C.stackplz_free(unsafe.Pointer(libPathC))
+	stack_str := C.get_stackv2(libPathC, C.int(pid), unsafe.Pointer(opt), unsafe.Pointer(&ubuf.Regs[0]), unsafe.Pointer(&ubuf.Data[0]))
+	s := C.GoString(stack_str)
+	C.stackplz_free(unsafe.Pointer(stack_str))
+	return s
 }
 
 func init() {
