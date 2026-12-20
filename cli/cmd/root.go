@@ -834,6 +834,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&gconfig.ManualStack, "mstack", false, "manual parse stack")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.UnwindStack, "stack", false, "enable unwindstack")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.StackFallback, "stack-fallback", true, "when unwind yields no frames (no-FP/VMP code), conservative stack scan for return addresses")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.StackFallbackForce, "stack-fallback-force", false, "append fallback stack scan even when unwinder produced frames (debug)")
 	rootCmd.PersistentFlags().StringVar(&gconfig.Marker, "marker", "", "prepend a MARK line before events whose args contain this substring")
 	rootCmd.PersistentFlags().Uint32VarP(&gconfig.StackSize, "stack-size", "", 8192, "stack dump size, default 8192 bytes, max 65528 bytes")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.ShowRegs, "regs", false, "show regs")

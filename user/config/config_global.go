@@ -41,6 +41,8 @@ type GlobalConfig struct {
 	StackSize   uint32
 	// StackFallback: unwinder 0 帧（无 FP / VMP 匿名段代码）时保守扫描栈找返回地址，默认开
 	StackFallback bool
+	// StackFallbackForce: 即使 unwinder 有帧也追加 fallback 扫描（调试/对照用）
+	StackFallbackForce bool
 	// Marker: 事件参数包含该子串时，在该事件前插一行 MARK（窗口标记，默认空）
 	Marker string
 	ShowRegs    bool

@@ -22,7 +22,11 @@ type stackExecSeg struct {
 }
 
 func (this *ContextEvent) applyStackFallback() {
-	if !this.mconf.StackFallback || strings.TrimSpace(this.Stackinfo) != "" {
+	if !this.mconf.StackFallback {
+		return
+	}
+	hadFrames := strings.TrimSpace(this.Stackinfo) != ""
+	if hadFrames && !this.mconf.StackFallbackForce {
 		return
 	}
 	if this.UnwindBuffer == nil || len(this.UnwindBuffer.Data) < 8 {
@@ -83,7 +87,12 @@ func (this *ContextEvent) applyStackFallback() {
 	if n == 0 {
 		return
 	}
-	this.Stackinfo = fmt.Sprintf("fallback(no-fp stack scan, %d candidates):\n%s", n, strings.TrimRight(b.String(), "\n"))
+	section := fmt.Sprintf("fallback(no-fp stack scan, %d candidates):\n%s", n, strings.TrimRight(b.String(), "\n"))
+	if hadFrames {
+		this.Stackinfo = this.Stackinfo + "\n" + section
+	} else {
+		this.Stackinfo = section
+	}
 }
 
 func stripStackAddr(v uint64) uint64 {
