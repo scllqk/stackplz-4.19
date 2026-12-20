@@ -5,7 +5,7 @@
 （基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
 在 Android 14（API 34）上真机验证。
 
-- 当前 main：**v1.5.0 待发布**（新增单实例 flock、`-n/-u` 32 位自动识别、`--maps-out` 快照与匿名/VMP 符号化、`--summary-maps`）
+- 当前 main：**v1.5.0 待发布**（新增单实例 flock、`-n/-u` 32 位自动识别、`--maps-out` 快照与匿名/VMP 符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`）
 - 最新发布：**v1.4.0**（2026-12-20）
 - 发布页：[Releases · v1.4.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.4.0)
   - 资产：`stackplz-mystic`（arm64 可执行，~9.6 MB）+ `SHA256SUMS`；`stackplz-mystic` SHA256 `c15f589fabeff305038290e674237c295de0aa997ce6d14b70127d218b344659`
@@ -37,6 +37,7 @@
 | 单实例互斥 `--lock-file` | 第二实例 1s 退出 exit=1，打印 holder pid/argv；第一实例退出后可正常重启（实测 ready=15s） |
 | 32 位自动识别（`-n/-u`） | `-n com.google.android.webview` / `-u 10161` 自动识别 `arch auto: 32-bit target detected (...)`；`%antidebug` hook 38；64 位 `-p` 不触发 |
 | maps 快照 + 匿名符号化 | `--getoff` 匿名段输出 `anon@0x...(<perms>) + 0x...`；实测 notfound=0、anon=233；`--maps-out` 写 start/close 两阶段快照（~7.8k 段）；无 `--getoff` 旧日志经 `--summary-maps` 也可解析 top LR/PC |
+| `--summary` 深化（v1.5.0） | `f1.log`（enter=183/exit=180）：frames/stacks、ret/errno、配对 latency（paired=179）、comm/pid/tid 分布全部输出；`--summary-json` 可解析；synthetic bad log：`bad_lines=2/skipped_lines=3`；文本日志（tx2.log，enter=78/exit=78）帧/栈/耗时/ret 均解析 |
 
 ## 快速开始
 
@@ -136,6 +137,16 @@ v1.4.0 只有 `-p` 会读 `/proc/<pid>/exe` ELF class 切 aarch32 表；现在�
 - `--summary` 支持 `--summary-maps <path>`（缺省自动探测 `<log>.maps.json`）：当日志偏移为空或 `NOTFOUND`/`UNKNOWN` 时，用快照补出 `[maps: libc.so + 0x...]` / `[maps: anon@0x... + 0x...]`；已有 `--getoff` 偏移时不重复打印。
 
 实测（设备 8T，v1.5.0 `1c3db8f`）：zzbank `-p 29912 -s %antidebug --stack --getoff -j --maps-out ...` → enter=183、栈非空 183、NOTFOUND=0、anon=233；无 `--getoff` 的日志配快照后 top LR 全部解析（如 `0x78d7ad1524 [maps: anon@0x78d7ab0000(r-xp) + 0x21524]`）。
+
+### `--summary` 深化：frames / ret / 耗时 / 分组 / 时间桶 / JSON
+
+- **栈帧与调用栈热点**：解析 JSON `stack_str`（以及文本 `Backtrace` 续行）中的 `#NN pc ...` 行，按 `lib.so (symbol+off)` 聚合 top frames，并按前 3 帧聚合调用栈签名 `leaf <- caller <- ...`（支持 `--stack-fallback` 的 `lib+0x...` 帧）。
+- **ret / errno 分布**：读取 `sys_exit.point_value` 里的 `ret`（文本行解析 `ret=`），归一化为 `-2 (ENOENT)` 等；输出 `-- ret (top N)` 与 `-- errno totals`。
+- **enter→exit 耗时**：按 `host_tid`（文本用 tid）配对同名 syscall 的 enter/exit `ts`，JSON 日志输出 count/sum/avg/p50/p95/p99/max（ns）；文本日志需 `--showtime`；未配对计数 `unpaired_enters`/`unpaired_exits`/`duration_pairs_no_ts`。
+- **分组**：按 `comm`、`pid`、`tid` 统计 enter 分布（top N）；**时间桶**：`--summary-bucket <ms>` 输出每桶 enter/exit（相对首个事件 `offset_ms`）。
+- **`--summary-json`**：输出纯 JSON（不混文本）：包含 `file/enter/exit/ts_min/ts_max/skipped_lines/bad_lines/markers/maps_snapshot/maps_segments/syscalls/lr/pc/paths/frames/stacks/rets/errnos/duration_paired/duration_pairs_no_ts/unpaired_enters/unpaired_exits/durations/by_pid/by_tid/by_comm/bucket_size_ms/buckets`；配 `--summary-diff` 时增加 `diff`（baseline/enter_delta/按 |delta| 的 syscalls/lr/pc 前 N）；`--summary-top` 作用于所有排行榜列表（JSON 同）。
+- **坏行计数**：`bad_lines` = 以 `{`/`[` 开头但解析失败的事件行；`skipped_lines` = 所有未被识别为非空行（含加载日志等包装行和坏行）；`markers` = 标记行数。文本日志的 `ret` 直接来自 `ret=` 字段；耗时/时间桶依赖 `--showtime` 的 ts。
+- 实测（设备 8T，`8ec1201`）：`f1.log` enter=183/exit=180 → paired=179、read 119 条 avg=18,615ns/p95=127,188ns、ret top `read 1`、ENOENT 4；`tx2.log` 文本 enter=78/exit=78、read avg=90,533ns、frames/stacks/分组全有；`--summary-bucket 20` 文本 12+ 桶、`--summary-bucket 10 --summary-json` buckets 4 且 Σenter=183/Σexit=180；synthetic bad log：`enter=1 exit=1 skipped_lines=3 bad_lines=2 markers=1 ret=-2 (ENOENT) duration=500ns`。
 
 ## v1.4.0 新功能详解（2026-12-20）
 
@@ -284,7 +295,7 @@ BRK	达到命中上限 1，已自动关闭断点
 
 ## 选项一览
 
-共 73 项（`./stackplz --help` 查看完整列表），常用项：
+共 75 项（`./stackplz --help` 查看完整列表），常用项：
 
 | 选项 | 简写 | 默认 | 说明 |
 | :- | :- | :- | :- |
@@ -323,6 +334,8 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--lock-file` |  | `/data/local/tmp/.stackplz.lock` | 单实例 flock 锁路径（空字符串禁用） |
 | `--maps-out` |  | 空 | 启动/关闭写 `/proc/<pid>/maps` 快照 JSON（配合 `--summary-maps`） |
 | `--summary-maps` |  | 空 | 离线 summary 用的 maps 快照（缺省自动探测 `<log>.maps.json`） |
+| `--summary-json` |  | `false` | 离线 summary 以纯 JSON 输出（frames/ret/耗时/分组/时间桶） |
+| `--summary-bucket` |  | `0` | 离线 summary 时间桶大小（ms；0=关闭） |
 
 参数过滤规则作用于参数名（`f0`、`f1`…）：`w:/sbin/su` 字符串前缀白名单、`b:` 字符串前缀黑名单、
 `eq:0x...` / `gt:0x...` / `lt:0x...` 数值比较（等于 / 大于 / 小于）。
@@ -374,6 +387,7 @@ CLI flag 与上游逐项对比无缺失（上游有的全部具备），并新�
    用 `system_server` 可正常验证（v1.4.0 已复验 `boot.oat` ART 帧）。
 6. `--maps-out` 只抓 `start` 与 `close` 两个时点（最多 64 个 pid）；SIGKILL 无 close 快照（仅 start），目标启动后新映射的进程需正常 SIGTERM 或被 `--getoff` 的 300ms 刷新捕获；快照用于离线解析地址，不是完整内存审计。
 7. 32 位自动识别依赖目标当前正在运行或 `dumpsys package` 的 `primaryCpuAbi`；`--iso` 隔离进程不会自动探测，需 `--force-arch32`。
+8. `--summary` 耗时/时间桶统计依赖 `ts`（文本日志需 `--showtime`）；文本日志不支持 `event_id` 级配对以外的回退，未配对按 `unpaired_*` 返回；JSON 日志信息最全（含 Stack_str/ret）。`--summary-json` 的排行榜受 `--summary-top` 限制。
 
 ## Q & A
 
@@ -400,7 +414,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
-| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析 |
+| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket` |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
