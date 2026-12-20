@@ -556,6 +556,13 @@ func runFunc(command *cobra.Command, args []string) {
 		mconfig.SysCallConf.TraceMode = config.TRACE_NONE
 	}
 
+	// 单实例互斥：先拿 flock，再加载 BPF；避免第二个实例共享/分流同一 raw tracepoint
+	if gconfig.LockFile != "" {
+		if err := acquireInstanceLock(gconfig.LockFile); err != nil {
+			return err
+		}
+	}
+
 	var runMods uint8
 	var runModules = make(map[string]module.IModule)
 	var wg sync.WaitGroup
@@ -881,6 +888,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&gconfig.SummaryDiff, "summary-diff", "", "offline: compare the summary with a second log")
 	rootCmd.PersistentFlags().IntVar(&gconfig.SummaryTop, "summary-top", 15, "offline: top N entries in summary output")
 	rootCmd.PersistentFlags().StringVar(&gconfig.ReadyFile, "ready-file", "", "write a JSON readiness file after modules started")
+	rootCmd.PersistentFlags().StringVar(&gconfig.LockFile, "lock-file", "/data/local/tmp/.stackplz.lock", "flock path preventing concurrent tracers sharing the raw tracepoint (empty string disables)")
 }
 
 // FindPidsByUid 扫描 /proc/<pid>/status 找出属于指定 uid 的所有进程。

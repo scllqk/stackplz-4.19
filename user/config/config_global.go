@@ -102,6 +102,8 @@ type GlobalConfig struct {
 	SummaryTop  int
 	// ReadyFile 在 "start N modules" 之后写就绪 JSON（--ready-file）
 	ReadyFile   string
+	// LockFile 单实例互斥锁路径（--lock-file，空字符串禁用）；防止两个实例抢同一 raw tracepoint
+	LockFile    string
 	ConfigFiles []string
 }
 
