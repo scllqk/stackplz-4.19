@@ -1,7 +1,6 @@
 package event_processor
 
 import (
-	"fmt"
 	"log"
 	"stackplz/user/event"
 	"sync"
@@ -22,11 +21,10 @@ type EventProcessor struct {
 	// key为 PID+UID+COMMON等确定唯一的信息
 	workerQueue map[string]IWorker
 
-	// 关闭协调：Close() 关闭 closeReq → Serve 把 incoming 剩余事件全部分发完 → 关闭 serveDone
-	closeReq      chan struct{}
-	serveDone     chan struct{}
-	closeOnce     sync.Once
-	serveStarted  uint32
+	// 关闭协调：Close() 先给 incoming/inflight 一个有限排空窗口，再置 closed 丢弃余量并等 worker 空闲退出
+	closed   uint32
+	inflight int32
+	dropped  uint32
 
 	logger *log.Logger
 }
@@ -38,34 +36,26 @@ func (this *EventProcessor) GetLogger() *log.Logger {
 func (this *EventProcessor) init() {
 	this.incoming = make(chan event.IEventStruct, MAX_INCOMING_CHAN_LEN)
 	this.workerQueue = make(map[string]IWorker, MAX_PARSER_QUEUE_LEN)
-	this.closeReq = make(chan struct{})
-	this.serveDone = make(chan struct{})
 }
 
 // Write event 处理器读取事件
 func (this *EventProcessor) Serve() {
-	atomic.StoreUint32(&this.serveStarted, 1)
 	for {
 		select {
 		case e := <-this.incoming:
 			this.dispatch(e)
-		case <-this.closeReq:
-			// 关闭请求：把 incoming 里已缓冲的事件全部分发给 worker 后再退出，
-			// 保证 SIGTERM 时在途事件不丢（仍由 worker 正常解析输出）
-			for {
-				select {
-				case e := <-this.incoming:
-					this.dispatch(e)
-				default:
-					close(this.serveDone)
-					return
-				}
-			}
 		}
 	}
 }
 
 func (this *EventProcessor) dispatch(map_e event.IEventStruct) {
+	// Close 排空窗口结束后不再分发；统计丢弃数量（正常 SIGTERM 在途少量事件会在窗口内排空）
+	if atomic.LoadUint32(&this.closed) != 0 {
+		atomic.AddUint32(&this.dropped, 1)
+		return
+	}
+	atomic.AddInt32(&this.inflight, 1)
+	defer atomic.AddInt32(&this.inflight, -1)
 	// 如果需要dump那就直接写到文件中去
 	if map_e.DumpRecord() {
 		return
@@ -145,35 +135,44 @@ func (this *EventProcessor) workerCount() int {
 }
 
 func (this *EventProcessor) Close() error {
-	// 1) 停止接收：让 Serve 把 incoming 已入队事件全部分发完（不丢在途事件）
-	// 2) 等 worker 在最后一包后自然空闲退出（MAX_TICKER_COUNT=10，100ms tick ≈ 1.1s）；
-	//    关闭期不再直接写 worker.tickerCount（旧实现既有 data race，又会因新事件不断归零而永远清不空）。
-	if atomic.LoadUint32(&this.serveStarted) != 0 {
-		this.closeOnce.Do(func() { close(this.closeReq) })
-		select {
-		case <-this.serveDone:
-		case <-time.After(2 * time.Second):
-			// Serve 仍在把大缓冲事件写入已满的 worker 通道时可能超时；不阻塞退出
-			this.logger.Printf("EventProcessor.Close(): Serve drain timed out, waiting workers anyway")
+	// 1) 有限排空窗口（≤2s）：让 Serve 把 incoming 已入队事件尽量分发完、inflight 归零；
+	//    正常 SIGTERM 时排队事件很少（几十条）会在此窗口内全部分发，不再丢在途事件。
+	//    高负载关闭时窗口有界，不会无限等。
+	drainDeadline := time.Now().Add(2 * time.Second)
+	for {
+		if len(this.incoming) == 0 && atomic.LoadInt32(&this.inflight) == 0 {
+			break
 		}
+		if time.Now().After(drainDeadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	// 2) 窗口结束：停止接收新分发（Serve 对剩余 incoming 只计数丢弃，不再创建/喂 worker）
+	atomic.StoreUint32(&this.closed, 1)
+	// 3) 等 worker 把各自已分发的事件处理完并空闲退出（最后一包后约 1.1s）；
+	//    不再跨 goroutine 写 worker.tickerCount（旧实现 data race 且队列清不空）。
+	deadline := time.Now().Add(6 * time.Second)
 	last := -1
 	for {
 		n := this.workerCount()
 		if n == 0 {
-			return nil
+			break
 		}
 		if n != last {
 			this.logger.Printf("EventProcessor.Close(): waiting for %d worker(s) to flush...", n)
 			last = n
 		}
 		if time.Now().After(deadline) {
-			this.logger.Printf("EventProcessor.Close(): workerQueue is not empty:%d after wait", n)
-			return fmt.Errorf("EventProcessor.Close(): workerQueue is not empty:%d", n)
+			this.logger.Printf("EventProcessor.Close(): %d worker(s) still busy at exit deadline", n)
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if d := atomic.LoadUint32(&this.dropped); d > 0 {
+		this.logger.Printf("EventProcessor.Close(): dropped %d queued event(s) at shutdown", d)
+	}
+	return nil
 }
 
 func NewEventProcessor(logger *log.Logger) *EventProcessor {

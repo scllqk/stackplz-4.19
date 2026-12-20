@@ -627,7 +627,8 @@ func runFunc(command *cobra.Command, args []string) {
 		Logger.Println("mod Close")
 		wg.Done()
 		if err != nil {
-			Logger.Fatalf("%s:module close failed. error:%+v", mod.Name(), err)
+			// 关闭阶段不再 Fatal（避免 shutdown 非零退出）；只记录诊断
+			Logger.Printf("%s:module close failed. error:%+v", mod.Name(), err)
 		}
 	}
 	wg.Wait()
