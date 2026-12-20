@@ -102,7 +102,9 @@ func (this *BrkEvent) ParseContextStack() {
         this.UnwindBuffer = &UnwindBuf{}
         err := this.UnwindBuffer.ParseContext(this.buf)
         if err != nil {
-            panic(fmt.Sprintf("UnwindStack ParseContext failed, err:%v", err))
+            this.logger.Printf("BRK UnwindStack ParseContext failed, err:%v (Pid=%d, skip stack)", err, this.Pid)
+            this.Stackinfo = ""
+            return
         }
         // 新库优先走 StackPlzV2（远程内存，可读 ELF；不依赖 maps 文本）
         opt := &UnwindOption{}
@@ -137,7 +139,8 @@ func (this *BrkEvent) ParseContextStack() {
     } else if this.rec.ExtraOptions.ShowRegs {
         err := this.RegsBuffer.ParseContext(this.buf)
         if err != nil {
-            panic(fmt.Sprintf("UnwindStack ParseContext failed, err:%v", err))
+            this.logger.Printf("BRK Regs ParseContext failed, err:%v (Pid=%d, skip regs)", err, this.Pid)
+            return
         }
     }
     return

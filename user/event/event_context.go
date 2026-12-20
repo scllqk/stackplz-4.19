@@ -265,7 +265,10 @@ func (this *ContextEvent) ParseContextStack() (err error) {
 		this.UnwindBuffer = &UnwindBuf{}
 		err = this.UnwindBuffer.ParseContext(this.buf)
 		if err != nil {
-			panic(fmt.Sprintf("UnwindStack ParseContext failed, err:%v", err))
+			// 截断/缺栈载荷的记录（高负载 --stack 偶发）不能 panic 整个进程：记录并跳过解栈
+			this.logger.Printf("UnwindStack ParseContext failed, err:%v (EventId=%d Pid=%d, skip stack)", err, this.EventId, this.Pid)
+			this.Stackinfo = ""
+			return nil
 		}
 		opt := &UnwindOption{}
 		opt.Abi = this.UnwindBuffer.Abi
@@ -308,7 +311,8 @@ func (this *ContextEvent) ParseContextStack() (err error) {
 	} else if this.rec.ExtraOptions.ShowRegs {
 		err = this.RegsBuffer.ParseContext(this.buf)
 		if err != nil {
-			panic(fmt.Sprintf("UnwindStack ParseContext failed, err:%v", err))
+			this.logger.Printf("Regs ParseContext failed, err:%v (EventId=%d Pid=%d, skip regs)", err, this.EventId, this.Pid)
+			return nil
 		}
 	}
 	return nil
