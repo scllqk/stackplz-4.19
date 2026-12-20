@@ -183,6 +183,18 @@ static __always_inline int sys_enter_body(program_data_t *p, struct pt_regs *sys
     STAGE(9);
     mystic_stat_inc(MYSTIC_STAT_ENTER_SUBMITTED);
     events_perf_submit(p, SYSCALL_ENTER);
+    /* 与上游对齐：--kill/--tkill 命中 syscall 后向进程/线程发信号。
+     * stack.c 已恢复同一组 helper；这里补回后 --kill SIGSTOP 才能冻结目标，
+     * 供 --jstack（StackPlzV2 远程解栈）读取一致的栈与 ART 元数据。 */
+    if (filter->signal > 0) {
+        bpf_send_signal(filter->signal);
+    }
+    if (filter->tsignal > 0) {
+        bpf_send_signal_thread(filter->tsignal);
+    }
+    if (point_args->signal > 0) {
+        bpf_send_signal_thread(point_args->signal);
+    }
     return 0;
 }
 

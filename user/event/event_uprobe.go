@@ -42,6 +42,10 @@ func (this *UprobeEvent) ParseContext() (err error) {
     if this.EventId != UPROBE_ENTER {
         panic(fmt.Sprintf("UprobeEvent.ParseContext() failed, EventId:%d", this.EventId))
     }
+    // 先注册恢复：尽早覆盖后续参数解析/解栈错误路径，避免 --auto 把目标留在停止态。
+    if this.mconf.AutoResume {
+        defer LetItResume(this.Pid)
+    }
 
     // this.logger.Printf("ParseContext EventId:%d RawSample:\n%s", this.EventId, util.HexDump(this.rec.RawSample, util.COLORRED))
 
@@ -55,8 +59,10 @@ func (this *UprobeEvent) ParseContext() (err error) {
     }
     this.uprobe_point = this.mconf.StackUprobeConf.Points[this.ProbeIndex]
     this.ArgName = this.uprobe_point.Name
-    if this.uprobe_point.KillSignal == uint32(syscall.SIGSTOP) && this.Pid != 0 {
-        AddStopped(this.Pid)
+    if this.uprobe_point.KillSignal == uint32(syscall.SIGSTOP) || this.mconf.KillSignal == uint32(syscall.SIGSTOP) || this.mconf.TKillSignal == uint32(syscall.SIGSTOP) {
+        if this.Pid != 0 {
+            AddStopped(this.Pid)
+        }
     }
 
     var results []string
@@ -73,9 +79,6 @@ func (this *UprobeEvent) ParseContext() (err error) {
     err = this.ParseContextStack()
     if err != nil {
         panic(fmt.Sprintf("ParseContextStack err:%v", err))
-    }
-    if this.mconf.AutoResume {
-        LetItResume(this.Pid)
     }
     return nil
 }

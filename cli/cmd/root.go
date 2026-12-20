@@ -93,6 +93,7 @@ func NewLogger(log_path string) *log.Logger {
 
 var gconfig = config.NewGlobalConfig()
 var mconfig = config.NewModuleConfig()
+var jstackAutoStop bool
 
 func init() {
 	// 命令行开关必须在 mconfig 初始化后再同步，模块只能看到 mconfig
@@ -132,9 +133,16 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 
 	var err error
 
-	// --jstack 是栈解析的修饰开关，单独给 --jstack 时自动带上 --stack
+	// --jstack 是栈解析的修饰开关，单独给 --jstack 时自动带上 --stack。
+	// 对齐上游：--jstack 走 StackPlzV2 远程解栈，必须冻结目标才能读到一致的
+	// 栈/ART 元数据；未显式指定 --kill/--tkill 时默认 --kill SIGSTOP + --auto。
 	if gconfig.JavaStack {
 		gconfig.UnwindStack = true
+		if gconfig.KillSignal == "" && gconfig.TKillSignal == "" {
+			gconfig.KillSignal = "SIGSTOP"
+			gconfig.AutoResume = true
+			jstackAutoStop = true
+		}
 	}
 
 	// 首先根据全局设定设置日志输出
@@ -157,6 +165,9 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	// 在 init 之后各个选项的 flag 还没有初始化 到这里才初始化 所以在这里最先设置好 logger
 	logger := NewLogger(log_path)
 	mconfig.SetLogger(logger)
+	if jstackAutoStop {
+		logger.Printf("jstack: no --kill/--tkill given, auto --kill SIGSTOP --auto per event")
+	}
 	if !gconfig.NoCheck {
 		// 先检查必要的配置
 		err = util.CheckKernelConfig()
@@ -856,13 +867,13 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&gconfig.NoTName, "no-tname", "", "thread name black list")
 	rootCmd.PersistentFlags().StringArrayVarP(&gconfig.ArgFilter, "filter", "f", []string{}, "arg filter rule")
 
-	rootCmd.PersistentFlags().StringVar(&gconfig.KillSignal, "kill", "", "send signal when hit uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/...")
-	rootCmd.PersistentFlags().StringVar(&gconfig.TKillSignal, "tkill", "", "send signal to thread when hit uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/...")
+	rootCmd.PersistentFlags().StringVar(&gconfig.KillSignal, "kill", "", "send signal when hit syscall/uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/...")
+	rootCmd.PersistentFlags().StringVar(&gconfig.TKillSignal, "tkill", "", "send signal to thread when hit syscall/uprobe hook, e.g. SIGSTOP/SIGABRT/SIGTRAP/...")
 	// 与上游对齐：--kill SIGSTOP 后自动恢复、关闭默认线程黑名单、额外库搜索目录
 	rootCmd.PersistentFlags().BoolVar(&gconfig.AutoResume, "auto", false, "auto resume when use --kill SIGSTOP")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.FullTName, "full-tname", false, "disable default thread name black list")
 	rootCmd.PersistentFlags().StringArrayVar(&gconfig.LibraryDirs, "libdirs", []string{}, "lib dirs, library directory path or apk path")
-	rootCmd.PersistentFlags().BoolVar(&gconfig.JavaStack, "jstack", false, "parse java stack via StackPlzV2 (ART frames)")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.JavaStack, "jstack", false, "parse java stack via StackPlzV2 (auto SIGSTOP/SIGCONT freeze, ART/JIT frames)")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.Rpc, "rpc", false, "enable rpc")
 	rootCmd.PersistentFlags().StringVar(&gconfig.RpcPath, "rpc-path", "127.0.0.1:41718", "rpc path, default 127.0.0.1:41718")
 	// 硬件断点设定
