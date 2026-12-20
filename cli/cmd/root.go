@@ -559,7 +559,8 @@ func runFunc(command *cobra.Command, args []string) {
 	// 单实例互斥：先拿 flock，再加载 BPF；避免第二个实例共享/分流同一 raw tracepoint
 	if gconfig.LockFile != "" {
 		if err := acquireInstanceLock(gconfig.LockFile); err != nil {
-			return err
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
 		}
 	}
 
@@ -969,7 +970,6 @@ func pickLibForSdk(exec_path string, logger *log.Logger) {
 	}
 	logger.Printf("sdk-int=%d: 已切换到 libstackplz10.so（恢复用 --restore-libs）", gconfig.SdkInt)
 }
-
 
 // writeReadyFile 在 "start N modules" 之后写就绪文件（原子替换），供外部轮询。
 func writeReadyFile(path string, modules int) {

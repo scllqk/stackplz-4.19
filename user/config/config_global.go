@@ -44,7 +44,7 @@ type GlobalConfig struct {
 	// StackFallbackForce: 即使 unwinder 有帧也追加 fallback 扫描（调试/对照用）
 	StackFallbackForce bool
 	// Marker: 事件参数包含该子串时，在该事件前插一行 MARK（窗口标记，默认空）
-	Marker string
+	Marker      string
 	ShowRegs    bool
 	GetOff      bool
 	KillSignal  string
@@ -101,7 +101,7 @@ type GlobalConfig struct {
 	SummaryDiff string
 	SummaryTop  int
 	// ReadyFile 在 "start N modules" 之后写就绪 JSON（--ready-file）
-	ReadyFile   string
+	ReadyFile string
 	// LockFile 单实例互斥锁路径（--lock-file，空字符串禁用）；防止两个实例抢同一 raw tracepoint
 	LockFile    string
 	ConfigFiles []string
