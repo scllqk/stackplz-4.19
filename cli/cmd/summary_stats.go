@@ -485,6 +485,7 @@ type summaryJSONReport struct {
 	BucketSizeMs   uint64                `json:"bucket_size_ms,omitempty"`
 	Buckets        []summaryJSONBucket   `json:"buckets,omitempty"`
 	Diff           *summaryJSONDiff      `json:"diff,omitempty"`
+	Export         *summaryJSONExport    `json:"export,omitempty"`
 }
 
 func (a *summaryAgg) buildJSONReport(top int, mapsPath string) *summaryJSONReport {

@@ -413,7 +413,7 @@ func absInt(v int) int {
 }
 
 // runSummaryCmd 是 --summary 的入口：读日志 → 输出聚合；--summary-diff 再输出对比。
-func runSummaryCmd(file, diff string, top int, mapsPath string, asJSON bool, bucketMs uint64) error {
+func runSummaryCmd(file, diff string, top int, mapsPath string, asJSON bool, bucketMs uint64, exportCfg bool) error {
 	if file == "" {
 		return fmt.Errorf("--summary needs a log file")
 	}
@@ -444,6 +444,9 @@ func runSummaryCmd(file, diff string, top int, mapsPath string, asJSON bool, buc
 	a.maps = resolver
 	if asJSON {
 		rep := a.buildJSONReport(top, mapsPath)
+		if exportCfg {
+			rep.Export = a.buildSummaryExport(top)
+		}
 		if diff != "" {
 			b, err := parseSummaryFile(diff, bucketMs)
 			if err != nil {
@@ -460,6 +463,9 @@ func runSummaryCmd(file, diff string, top int, mapsPath string, asJSON bool, buc
 		return nil
 	}
 	a.printSummary(top)
+	if exportCfg {
+		printSummaryExport(a, top)
+	}
 	if diff != "" {
 		b, err := parseSummaryFile(diff, bucketMs)
 		if err != nil {

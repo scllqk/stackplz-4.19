@@ -122,7 +122,7 @@ var rootCmd = &cobra.Command{
 func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	// --summary 是离线日志汇总模式：不需要 root / BPF，不加载任何模块
 	if gconfig.SummaryFile != "" {
-		if err := runSummaryCmd(gconfig.SummaryFile, gconfig.SummaryDiff, gconfig.SummaryTop, gconfig.SummaryMaps, gconfig.SummaryJSON, gconfig.SummaryBucket); err != nil {
+		if err := runSummaryCmd(gconfig.SummaryFile, gconfig.SummaryDiff, gconfig.SummaryTop, gconfig.SummaryMaps, gconfig.SummaryJSON, gconfig.SummaryBucket, gconfig.SummaryExportConfig); err != nil {
 			fmt.Fprintf(os.Stderr, "summary: %v\n", err)
 			os.Exit(1)
 		}
@@ -567,6 +567,8 @@ func runFunc(command *cobra.Command, args []string) {
 			os.Exit(1)
 		}
 	}
+	stopMemStats := startMemStats(gconfig.MemStatsInterval)
+	defer stopMemStats()
 
 	var runMods uint8
 	var runModules = make(map[string]module.IModule)
@@ -909,6 +911,8 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&gconfig.SummaryTop, "summary-top", 15, "offline: top N entries in summary output")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.SummaryJSON, "summary-json", false, "offline: emit the deep summary as JSON (frames/ret/latency/groups/buckets)")
 	rootCmd.PersistentFlags().Uint64Var(&gconfig.SummaryBucket, "summary-bucket", 0, "offline: time bucket size in ms (0 = disabled)")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.SummaryExportConfig, "summary-export-config", false, "offline summary: print lightweight config suggestions (-s list / --brk candidates)")
+	rootCmd.PersistentFlags().DurationVar(&gconfig.MemStatsInterval, "mem-stats", 0, "log Go/native memory stats to stderr every interval (0=off; e.g. 5s)")
 	rootCmd.PersistentFlags().StringVar(&gconfig.ReadyFile, "ready-file", "", "write a JSON readiness file after modules started")
 	rootCmd.PersistentFlags().StringVar(&gconfig.MapsOut, "maps-out", "", "write /proc/<pid>/maps snapshot JSON at start and close (offline --summary symbolization)")
 	rootCmd.PersistentFlags().StringVar(&gconfig.SummaryMaps, "summary-maps", "", "offline summary: maps snapshot JSON (default: auto-detect <log>.maps.json)")
