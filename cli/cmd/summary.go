@@ -99,13 +99,26 @@ func extractSummaryPaths(raw json.RawMessage) []string {
 	var out []string
 	for _, m := range arr {
 		name, _ := m["arg_name"].(string)
+		name = strings.TrimPrefix(name, "*")
 		switch name {
 		case "pathname", "filename", "path", "oldpath", "newpath":
 		default:
 			continue
 		}
-		if s, ok := m["arg_value"].(string); ok && s != "" {
-			out = append(out, s)
+		switch v := m["arg_value"].(type) {
+		case string:
+			if v != "" {
+				out = append(out, v)
+			}
+		case map[string]any:
+			// 字符串参数在 JSON 里是 {"ptr":..,"ptr_value":{"value":"/path",..}}
+			if pv, ok := v["ptr_value"].(map[string]any); ok {
+				if sv, ok := pv["value"].(string); ok && sv != "" {
+					out = append(out, sv)
+				}
+			} else if sv, ok := v["value"].(string); ok && sv != "" {
+				out = append(out, sv)
+			}
 		}
 	}
 	return out
