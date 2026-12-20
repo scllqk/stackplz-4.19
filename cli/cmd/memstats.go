@@ -44,8 +44,9 @@ func startMemStats(interval time.Duration) func() {
 }
 
 type procMemSnapshot struct {
-	rss, pss, anon, privDirty, sharedClean, sharedDirty, swap int64
-	haveSmaps                                                 bool
+	rss, pss, anon, privClean, privDirty, sharedClean, sharedDirty int64
+	lazyFree, pssAnon, pssFile, swap                               int64
+	haveSmaps                                                      bool
 }
 
 func readProcMemSnapshot() procMemSnapshot {
