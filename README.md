@@ -167,6 +167,12 @@ v1.4.0 只有 `-p` 会读 `/proc/<pid>/exe` ELF class 切 aarch32 表；现在�
   - 结论：`--stack` RSS 高水位主要是 **Go 堆峰值与惰性回收页**（以及 --stack 的分配 churn），不是 unwindstack/bionic 原生泄漏主导；暂不改 unwinddaemon。可用 `GODEBUG=madvdontneed=1` 作为低成本运行缓解（或后续在构建/运行时默认化 + 降低 GOGC/队列峰值的调优）；`--mem-stats` 开启本身只加一行 stderr，不影响离线 `--summary`。
 - `pss_anon_kb/pss_file_kb` 在该 4.19 设备 `smaps_rollup` 无此字段时恒 0；`lazyfree_kb` 实测 t20–40 ≈ 8.5–9.1MB。
 
+### `--brk <lib>+0x<off>` 多架构 lib 基址修复（v1.5.0）
+
+- 问题：`resolveLibBase` 只按 basename 取最低映射地址；`system_server` 的 maps 同时含 32 位 `/apex/com.android.runtime/lib/bionic/libc.so`（base `0x7817d59000`）和 64 位 `/lib64/bionic/libc.so`（base `0x79fa830000`），会把 `libc.so+0xf079c` 解析成 32 位地址 `0x7817e4979c`（应为 `0x79fa92079c`），断点安装成功但 `hits=0`。
+- 修复：`resolveLibBase` 读取目标 `/proc/<pid>/exe` 的 ELF class，并读候选映射路径的 ELF 头；优先选择与目标 class 一致的候选，类不可读时回退旧的“最低地址”逻辑；路径字段改 `strings.Join(fields[5:], " ")` 以兼容带空格路径。
+- 实测（`70d2584`，CI `50635137883` success）：`system_server` `--brk 'libc.so+0xf079c:x'` → `0x79fa92079c`（原 `0x7817e4979c`）；32 位 pid 13222 解析 `libc.so+0x0` → `0xf0370000`（匹配 maps）；受控 shell 循环命中 `hits=2` 自动关闭、exit=0。
+
 ## v1.4.0 新功能详解（2026-12-20）
 
 ### `--summary`：日志聚合（不加载 BPF，主机或设备都能跑）
@@ -436,7 +442,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
-| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主） |
+| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址 |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
