@@ -5,7 +5,9 @@
 （基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
 在 Android 14（API 34）上真机验证。
 
-- 当前版本：**v1.1.0**（2026-12-03：数值参数过滤 + gt/lt 语义修正）
+- 当前版本：**v1.4.0**（2026-12-20）
+- 发布页：[Releases · v1.4.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.4.0)
+  - 资产：`stackplz-mystic`（arm64 可执行，~9.6 MB）+ `SHA256SUMS`；`stackplz-mystic` SHA256 `c15f589fabeff305038290e674237c295de0aa997ce6d14b70127d218b344659`
 - 发布产物：单个 arm64 可执行文件（约 9.6 MB），BPF 对象与解栈库全部内嵌
 - 目标设备：OnePlus 8T / KB2003 / API 34 / `4.19.325-perf-kebab-scllqk+`（其他 4.19 arm64 内核需重新取偏移）
 
@@ -24,7 +26,13 @@
 | 离线回放 | `--dump` 落盘后 `--parse` 回放 19,649 条事件 |
 | 寄存器输出 | `--regs` 输出完整寄存器 JSON（7,113 行） |
 | RPC | 客户端 0.05~5s 拿到 `{"status":"ok"}`，断点继承 `--brk-limit` |
-| 全量回归 | **16 项验收全 PASS / 0 FAIL** |
+| 全量回归（v1.0/v1.1） | **16 项验收全 PASS / 0 FAIL** |
+| 离线聚合 `--summary` | 文本日志（`zz_w2_trace.log`，enter=41,099）与 JSON 日志均正确；不加载 BPF/不需 root |
+| 就绪文件 `--ready-file` | `start N modules` 后原子写 `{"ready":true,...}`；实测 ready=15s，替代等日志 |
+| 反调试预设 `%antidebug` | `hook syscall count:38`；32 位目标自动别名后同样 hook 38 条 |
+| 窗口标记 `--marker` | 命中 2 行（`[MARK] ... comm=sh` / `comm=cat`），`--summary` 不计入 enter/exit |
+| 无 FP 栈回退 `--stack-fallback` | 强制追加实测 83 事件：`libdrisk.so+0xbe840 [sp+0x458]`；正常有帧时不触发 |
+| v1.4.0 稳定性回归 | 30s soak：exit=0、close_err=0、panic=0（TotalLost 随负载/缓冲区而定）；低负载 SIGTERM enter=11/exit=11/dropped=0；`--jstack` system_server 命中 `boot.oat` 帧；uprobe 212 事件 exit=0 |
 
 ## 快速开始
 
@@ -72,12 +80,27 @@ adb shell su -c 'cd /data/local/tmp && ./stackplz -p <pid> -s openat'
 # RPC（设备端起服务，本机 tools/rpc_client.py 调用）
 ./stackplz --rpc --rpc-path 127.0.0.1:41718 --brk-limit 3
 python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
+
+# v1.4.0：反调试预设 + JSON 偏移 + 就绪文件 + 栈回退
+./stackplz -u 10075 -s %antidebug --stack --getoff -j --ready-file /data/local/tmp/ready.json -o trace.log
+
+# 离线聚合（不加载 BPF / 不需要 root / 目标进程）
+./stackplz --summary trace.log --summary-diff baseline.log --summary-top 30
+
+# 断点表达式（自动解析 lib 映射起点，off=so vaddr）
+./stackplz --brk-pid <pid> --brk 'libc.so+0xf079c:x' --stack
+
+# 事件窗口标记：事件参数含子串时前置一行 [MARK]
+./stackplz -p <pid> -s openat,read --marker /data/local/tmp/MK_ENTER
+
+# isolated service（等价 -n iso）
+./stackplz --iso -s %antidebug --stack
 ```
 
-完整选项见 `./stackplz --help`（共 59 项）。
+完整选项见 `./stackplz --help`（共 70 项）。
 
 
-## 新增（v1.4.0，2026-12-20）：离线汇总 / 就绪文件 / 断点表达式
+## v1.4.0 新功能详解（2026-12-20）
 
 ### `--summary`：日志聚合（不加载 BPF，主机或设备都能跑）
 
@@ -143,6 +166,14 @@ fallback(no-fp stack scan, 2 candidates):
 
 `--iso`（等价 `-n iso`）的 kernel `GROUP_ISO` 覆盖 uid 99000-99999（zygote fork 的 isolated service 每次 uid 变化也能覆盖），无需再手写 `-u 99000-99999`；只是没有包名可解析 maps 路径（root.go 已对 90000-99999 跳过包解析）。
 
+### v1.4.0 稳定性与正确性修复
+
+- **SIGTERM 有界排空**：`EventProcessor.Close()` 先给 2s 排空窗口（等 `incoming` 清空且 `inflight=0`，期间正常分发），再停止分发并统计 `dropped`，等 worker 自然空闲退出（≤6s）；关闭阶段错误改为日志记录，不再 `Fatal`/非零退出。低负载不再丢在途事件（zzbank `-s openat --stack` 实测 enter=11/exit=11、dropped=0）；高负载窗口外积压会丢弃并打印 `dropped N queued event(s) at shutdown`。旧的 `workerQueue is not empty` 错误消除。
+- **截断 `--stack` 记录不再 panic**：遇到 EOF 时日志 `UnwindStack ParseContext failed, err:EOF ... skip stack` 并跳过该条栈/寄存器解析（30s 高负载 soak panic=0）。
+- **32 位未知 syscall 名干净报错**：`-p <32位pid> -s mmap` → `Error: unknown syscall name "mmap" for aarch32 (use ARM32 syscall name, e.g. mmap -> mmap2) table`（1s 退出，exit=1，无 panic）。`%antidebug` 在 aarch32 自动别名 `mmap→mmap2`、`newfstatat→fstatat64`（预设缺失项跳过；只有显式写错才报错）。
+- **`--stack` 内存修复**：`libstackplz.so` 的 `StackPlz`/`StackPlzV2` 每次解栈 `malloc` 返回字符串，Go 侧 `C.GoString` 拷贝后未释放；`C.CString(LibPath)`/`C.CString(map_buffer)` 也逐次泄漏。已新增 `stackplz_free` 释放返回串与 C 缓冲，并在解栈后释放 `UnwindBuffer.Data` 与 `rec.RawSample`/`buf`。实测 60s `--stack` RSS 43→104→126→136→145 MB（增速递减；残余为 libunwindstack/bionic 原生分配高水位）；无 `--stack` 对照 33→50 MB 且 9,569 事件保持 50 MB。
+- **`--jstack` Java/ART 帧验证**：`system_server` 上 `-s openat --stack --jstack` 10 条事件，命中 `boot.oat (art_jni_trampoline+116)`，exit=0。第三方 App 仍可能被 ROM 拦截（见已知边界）。
+
 
 ## 32 位进程
 
@@ -153,6 +184,7 @@ fallback(no-fp stack scan, 2 candidates):
 - **限制**：该内核不支持在 32 位进程上创建 uprobe
   （`perf_uprobe ... operation not supported`，64 位正常），因此 32 位 App 只能做
   syscall 级追踪，函数级 hook 不可用。
+- `-s` 名字必须用 aarch32 表名：`mmap`→`mmap2`、`newfstatat`→`fstatat64`。v1.4.0 起显式写 `mmap` 会干净报错（不再 panic），`%antidebug` 自动别名并仍挂 38 条。
 - `--force-arch32`：调试开关，在 64 位进程上强制走 32 位分支，用于验证
   ARM32 数据布局（例如 `il2cpp_string` 的 `+0xC`）。
 - armv7（32 位内核）不提供：静态偏移表按本 arm64 内核生成。
@@ -214,7 +246,7 @@ BRK	达到命中上限 1，已自动关闭断点
 
 ## 选项一览
 
-共 59 项（`./stackplz --help` 查看完整列表），常用项：
+共 70 项（`./stackplz --help` 查看完整列表），常用项：
 
 | 选项 | 简写 | 默认 | 说明 |
 | :- | :- | :- | :- |
@@ -233,7 +265,7 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--regs` |  | `false` | 输出寄存器 |
 | `--dump` / `--parse` |  | 空 | 保存 / 回放 perf 原始记录 |
 | `--dumphex` / `--color` |  | `false` | buffer 十六进制显示 / 日志着色 |
-| `--brk` / `--brk-lib` / `--brk-pid` / `--brk-limit` |  | 空/-1/空/1000 | 硬件断点 |
+| `--brk` / `--brk-lib` / `--brk-pid` / `--brk-len` / `--brk-limit` |  | 空/空/-1/4/1000 | 硬件断点（`--brk` 支持 `lib+0xoff[:type]` 表达式） |
 | `--rpc` / `--rpc-path` |  | `false` / `127.0.0.1:41718` | RPC 服务 |
 | `--no-exit` |  | `false` | 不加载 exit 侧程序（无返回值） |
 | `--no-user-read` |  | `false` | 不读用户内存（字符串/buffer 留空） |
@@ -243,6 +275,13 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--lib` | `-l` | `libc.so` | 目标库名或完整路径 |
 | `--config` | `-c` | 空 | 配置文件 |
 | `--out` | `-o` | 空 | 日志文件 |
+| `--json` | `-j` | `false` | 事件按 JSON 行输出（`--summary` 首选） |
+| `--summary` / `--summary-diff` / `--summary-top` |  | 空/空/15 | 离线聚合日志 / 对比基线 / top N |
+| `--ready-file` |  | 空 | 模块启动后原子写 JSON 就绪文件（syscall/uprobe 模式） |
+| `--marker` |  | 空 | 事件参数含子串时前置 `[MARK]` 行 |
+| `--stack-fallback` / `--stack-fallback-force` |  | `true`/`false` | 无 FP 栈回退 / 调试强制追加 |
+| `--getoff` |  | `false` | 计算 pc/lr 相对模块偏移（JSON 输出 `lr_off`/`pc_off`） |
+| `--iso` |  | `false` | 追踪 isolated service（等价 `-n iso`） |
 
 参数过滤规则作用于参数名（`f0`、`f1`…）：`w:/sbin/su` 字符串前缀白名单、`b:` 字符串前缀黑名单、
 `eq:0x...` / `gt:0x...` / `lt:0x...` 数值比较（等于 / 大于 / 小于）。
@@ -270,7 +309,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - v1.4.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）、`--marker` 窗口标记、`--stack-fallback`/`--stack-fallback-force` 无 FP 栈回退
 - v1.4.0 稳定性修复：SIGTERM 有界排空（低负载不丢在途事件，高负载有界丢弃并计数 `dropped N queued event(s)`）、关闭阶段错误不再 Fatal、32 位未知 syscall 名清晰报错（`%antidebug` 预设自动别名 `mmap2`/`fstatat64`）、截断 `--stack` 记录不再 panic、释放 libstackplz 返回串与每事件栈样本缓冲修复 `--stack` RSS 泄漏
 
-CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上游有的全部具备）。
+CLI flag 与上游逐项对比无缺失（上游有的全部具备），并新增上述 v1.4.0 选项。
 
 ## 构建
 
@@ -286,10 +325,12 @@ CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上
 
 ## 已知边界
 
-1. 32 位进程 uprobe 内核不支持（只能 syscall 级追踪）。
+1. 32 位进程 uprobe 内核不支持（只能 syscall 级追踪）；32 位 `-s` 名字用 aarch32 表名（`mmap2`/`fstatat64`，`%antidebug` 自动别名）。
 2. armv7（32 位内核）需要另一套静态偏移表，本仓库不提供。
-3. `--jstack` 在第三方 App 上可能被 ROM（`OplusAppListInterceptManager`）拦截，
-   用 `system_server` 可正常验证。
+3. `--stack` 高负载（长期 + 大量无 FP 解栈）RSS 有原生 unwindstack/bionic 分配高水位（实测 60s ~145 MB，增速递减）；长跑建议收窄 `-s`，不要无脑开 `--stack`。
+4. SIGTERM 关闭为有界排空：低负载不丢在途事件；高负载 2s 窗口外积压会丢弃并打印 `dropped N queued event(s) at shutdown`（可据此判断是否需要延长抓取或重跑）。
+5. `--jstack` 在第三方 App 上可能被 ROM（`OplusAppListInterceptManager`）拦截，
+   用 `system_server` 可正常验证（v1.4.0 已复验 `boot.oat` ART 帧）。
 
 ## Q & A
 
@@ -298,8 +339,7 @@ CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上
 2. **符号 hook 确定被调用但无输出** — 某些符号是多实现（IFUNC），实际走
    `__strchr_aarch64` 之类，指定具体符号或直接用偏移。
 3. **`-s a -s b` 只生效最后一个** — `-s` 是逗号分隔单值，写 `-s a,b`。
-4. **零事件先看 attach** — 启动到真正 attach 约 5~11 秒，脚本要以日志里的
-   `update sysenter` 或 `module started successfully` 为同步点再放流量。
+4. **零事件先看 attach** — 启动到真正 attach 约 5~11 秒；脚本优先用 `--ready-file` 等 ready JSON 出现再放流量/拉起目标，旧版可用日志里的 `start N modules` / `update sysenter` 或 `module started successfully` 作为同步点。
 
 ## 目录
 
@@ -317,6 +357,10 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
+| v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
+| v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
+| v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
+| v1.1.1（2026-12-17） | `sys_exit` ret 修复 |
 | v1.1.0（2026-12-03） | 数值参数过滤（`eq:/gt:/lt:`）+ 修正 gt/lt 语义；16 项真机回归全 PASS |
 | v1.0.0（2026-12-03） | 首个发布版；syscall/栈/uprobe/32 位/IL2CPP/断点/RPC 全量验证 |
 
