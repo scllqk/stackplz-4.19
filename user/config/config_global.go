@@ -97,9 +97,11 @@ type GlobalConfig struct {
 	SysCall     string
 	NoSysCall   string
 	// 离线日志汇总（--summary），不加载任何 BPF 模块
-	SummaryFile string
-	SummaryDiff string
-	SummaryTop  int
+	SummaryFile   string
+	SummaryDiff   string
+	SummaryTop    int
+	SummaryJSON   bool
+	SummaryBucket uint64
 	// ReadyFile 在 "start N modules" 之后写就绪 JSON（--ready-file）
 	ReadyFile string
 	// MapsOut 启动/关闭时写 /proc/<pid>/maps 快照 JSON（--maps-out），供离线 summary 解析匿名/VMP 地址

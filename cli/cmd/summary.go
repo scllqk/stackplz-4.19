@@ -20,14 +20,18 @@ import (
 // 加 --summary-diff <second.log> 时打印两份日志的 syscall / LR 增量（B - A）。
 
 type summaryAgg struct {
-	file         string
-	enter, exits int
-	syscalls     map[string]int
-	lrs          map[string]int
-	pcs          map[string]int
-	paths        map[string]int
-	tsMin, tsMax uint64
-	maps         *event.MapsResolver
+	file          string
+	enter, exits  int
+	markers       int
+	skippedLines  int
+	badEventLines int
+	syscalls      map[string]int
+	lrs           map[string]int
+	pcs           map[string]int
+	paths         map[string]int
+	tsMin, tsMax  uint64
+	maps          *event.MapsResolver
+	stats         *summaryStats
 }
 
 func newSummaryAgg(file string) *summaryAgg {
@@ -37,6 +41,7 @@ func newSummaryAgg(file string) *summaryAgg {
 		lrs:      map[string]int{},
 		pcs:      map[string]int{},
 		paths:    map[string]int{},
+		stats:    newSummaryStats(),
 	}
 }
 
@@ -54,6 +59,11 @@ func (a *summaryAgg) noteTS(ts uint64) {
 
 type summaryJSONEvent struct {
 	Event      string          `json:"event"`
+	Comm       string          `json:"comm"`
+	HostTid    uint32          `json:"host_tid"`
+	Tid        uint32          `json:"tid"`
+	Pid        uint32          `json:"pid"`
+	Uid        uint32          `json:"uid"`
 	PointName  string          `json:"point_name"`
 	LR         string          `json:"lr"`
 	PC         string          `json:"pc"`
@@ -61,35 +71,58 @@ type summaryJSONEvent struct {
 	PCOff      string          `json:"pc_off"`
 	Ts         uint64          `json:"ts"`
 	PointValue json.RawMessage `json:"point_value"`
+	StackStr   string          `json:"stack_str"`
 }
 
-func (a *summaryAgg) addJSON(line []byte) {
+func (a *summaryAgg) addJSON(line []byte) bool {
 	var ev summaryJSONEvent
 	if err := json.Unmarshal(line, &ev); err != nil {
-		return
+		return false
 	}
 	a.noteTS(ev.Ts)
-	if ev.Event != "sys_enter" {
-		if ev.Event == "sys_exit" {
-			a.exits++
+	switch ev.Event {
+	case "marker":
+		a.markers++
+		return true
+	case "sys_enter":
+		a.enter++
+		name := ev.PointName
+		if name == "" {
+			name = "?"
 		}
-		return
+		a.syscalls[name]++
+		if ev.LR != "" {
+			a.lrs[ev.LR+"|"+ev.LROff]++
+		}
+		if ev.PC != "" {
+			a.pcs[ev.PC+"|"+ev.PCOff]++
+		}
+		for _, p := range extractSummaryPaths(ev.PointValue) {
+			a.paths[p]++
+		}
+		tid := ev.HostTid
+		if tid == 0 {
+			tid = ev.Tid
+		}
+		a.stats.noteGroup(ev.Pid, uint64(tid), ev.Comm)
+		a.stats.noteStack(parseStackFrames(ev.StackStr))
+		a.stats.noteEnter(uint64(tid), name, ev.Ts)
+		a.stats.noteBucket(ev.Ts, false)
+	case "sys_exit":
+		a.exits++
+		name := ev.PointName
+		if name == "" {
+			name = "?"
+		}
+		tid := ev.HostTid
+		if tid == 0 {
+			tid = ev.Tid
+		}
+		a.stats.noteRet(name, extractRetValue(ev.PointValue))
+		a.stats.noteExit(uint64(tid), name, ev.Ts)
+		a.stats.noteBucket(ev.Ts, true)
 	}
-	a.enter++
-	name := ev.PointName
-	if name == "" {
-		name = "?"
-	}
-	a.syscalls[name]++
-	if ev.LR != "" {
-		a.lrs[ev.LR+"|"+ev.LROff]++
-	}
-	if ev.PC != "" {
-		a.pcs[ev.PC+"|"+ev.PCOff]++
-	}
-	for _, p := range extractSummaryPaths(ev.PointValue) {
-		a.paths[p]++
-	}
+	return true
 }
 
 func extractSummaryPaths(raw json.RawMessage) []string {
@@ -132,59 +165,99 @@ var summaryTextRe = regexp.MustCompile(`^\[([^\]]*)\] (\w+)\(.*?\) LR:0x([0-9a-f
 var summaryPathPtrRe = regexp.MustCompile(`(?:pathname|filename|path)=0x[0-9a-fA-F]+\(([^)]*)\)`)
 var summaryPathRawRe = regexp.MustCompile(`(?:pathname|filename|path)="?(/[^",)\s]+)`)
 
-func (a *summaryAgg) addText(line string) {
-	m := summaryTextRe.FindStringSubmatch(line)
-	if m == nil {
-		return
-	}
-	a.enter++
-	a.syscalls[m[2]]++
-	lr := "0x" + m[3]
-	lrOff := m[4]
-	pc := "0x" + m[5]
-	pcOff := m[6]
-	a.lrs[lr+"|"+lrOff]++
-	a.pcs[pc+"|"+pcOff]++
-	for _, pm := range summaryPathPtrRe.FindAllStringSubmatch(line, -1) {
-		a.paths[pm[1]]++
-	}
-	for _, pm := range summaryPathRawRe.FindAllStringSubmatch(line, -1) {
-		a.paths[pm[1]]++
-	}
-	// bracket 内容：GetUUID 顺序 = [uid|]ts|pid|tid|comm
-	// len>=5: uid|ts|pid|tid|comm；len==4: 视为 ts|pid|tid|comm（showuid-only 时会误当 ts，可忽略）
-	parts := strings.Split(m[1], "|")
-	if len(parts) >= 5 {
-		if ts, err := strconv.ParseUint(parts[1], 10, 64); err == nil {
-			a.noteTS(ts)
+var summaryTextExitRe = regexp.MustCompile(`^\[([^\]]*)\] (\w+)\((.*)\)\s*$`)
+
+func (a *summaryAgg) addText(line string) bool {
+	if m := summaryTextRe.FindStringSubmatch(line); m != nil {
+		ts, pid, tid, comm := parseSummaryUUID(m[1])
+		a.noteTS(ts)
+		a.enter++
+		a.syscalls[m[2]]++
+		lr := "0x" + m[3]
+		lrOff := m[4]
+		pc := "0x" + m[5]
+		pcOff := m[6]
+		a.lrs[lr+"|"+lrOff]++
+		a.pcs[pc+"|"+pcOff]++
+		for _, pm := range summaryPathPtrRe.FindAllStringSubmatch(line, -1) {
+			a.paths[pm[1]]++
 		}
-	} else if len(parts) == 4 {
-		if ts, err := strconv.ParseUint(parts[0], 10, 64); err == nil {
-			a.noteTS(ts)
+		for _, pm := range summaryPathRawRe.FindAllStringSubmatch(line, -1) {
+			a.paths[pm[1]]++
 		}
+		a.stats.noteGroup(pid, uint64(tid), comm)
+		a.stats.noteEnter(uint64(tid), m[2], ts)
+		a.stats.noteBucket(ts, false)
+		return true
 	}
+	if m := summaryTextExitRe.FindStringSubmatch(line); m != nil {
+		ts, _, tid, _ := parseSummaryUUID(m[1])
+		a.noteTS(ts)
+		a.exits++
+		a.stats.noteRet(m[2], extractTextRet(m[3]))
+		a.stats.noteExit(uint64(tid), m[2], ts)
+		a.stats.noteBucket(ts, true)
+		return true
+	}
+	return false
 }
 
-func parseSummaryFile(path string) (*summaryAgg, error) {
+func parseSummaryFile(path string, bucketMs uint64) (*summaryAgg, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	a := newSummaryAgg(path)
+	if bucketMs > 0 {
+		a.stats.bucketNs = bucketMs * uint64(1e6)
+	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 4*1024*1024), 64*1024*1024)
+	var pendingFrames []string
+	flushFrames := func() {
+		if len(pendingFrames) > 0 {
+			a.stats.noteStack(pendingFrames)
+			pendingFrames = nil
+		}
+	}
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
 		if line[0] == '{' {
-			a.addJSON(line)
-		} else if line[0] == '[' {
-			a.addText(string(line))
+			flushFrames()
+			if !a.addJSON(line) {
+				a.badEventLines++
+				a.skippedLines++
+			}
+			continue
 		}
+		str := string(line)
+		if str == "Backtrace:" || strings.HasPrefix(str, "fallback(") {
+			continue
+		}
+		if fkey, ok := parseStackFrameLine(str); ok {
+			pendingFrames = append(pendingFrames, fkey)
+			continue
+		}
+		if line[0] == '[' {
+			flushFrames()
+			if strings.HasPrefix(str, "[MARK] ") {
+				a.markers++
+				continue
+			}
+			if !a.addText(str) {
+				a.badEventLines++
+				a.skippedLines++
+			}
+			continue
+		}
+		flushFrames()
+		a.skippedLines++
 	}
+	flushFrames()
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
@@ -245,7 +318,7 @@ func (a *summaryAgg) printSummary(top int) {
 		top = 15
 	}
 	fmt.Printf("== summary %s\n", a.file)
-	fmt.Printf("   enter=%d exit=%d ts=[%d..%d]\n", a.enter, a.exits, a.tsMin, a.tsMax)
+	fmt.Printf("   enter=%d exit=%d ts=[%d..%d] skipped_lines=%d bad_lines=%d markers=%d\n", a.enter, a.exits, a.tsMin, a.tsMax, a.skippedLines, a.badEventLines, a.markers)
 	fmt.Printf("-- syscalls (enter): %d distinct\n", len(a.syscalls))
 	for _, kv := range topNSummary(a.syscalls, top) {
 		fmt.Printf("  %8d  %s\n", kv.V, kv.K)
@@ -264,6 +337,7 @@ func (a *summaryAgg) printSummary(top int) {
 	for _, kv := range topNSummary(a.paths, top) {
 		fmt.Printf("  %8d  %s\n", kv.V, kv.K)
 	}
+	a.stats.printText(a, top)
 }
 
 func printSummaryDiff(a, b *summaryAgg, top int) {
@@ -339,7 +413,7 @@ func absInt(v int) int {
 }
 
 // runSummaryCmd 是 --summary 的入口：读日志 → 输出聚合；--summary-diff 再输出对比。
-func runSummaryCmd(file, diff string, top int, mapsPath string) error {
+func runSummaryCmd(file, diff string, top int, mapsPath string, asJSON bool, bucketMs uint64) error {
 	if file == "" {
 		return fmt.Errorf("--summary needs a log file")
 	}
@@ -359,16 +433,35 @@ func runSummaryCmd(file, diff string, top int, mapsPath string) error {
 			return fmt.Errorf("load maps snapshot %s failed: %w", mapsPath, err)
 		}
 		resolver = r
-		fmt.Printf("== maps snapshot %s (%d segments)\n", mapsPath, resolver.Count())
+		if !asJSON {
+			fmt.Printf("== maps snapshot %s (%d segments)\n", mapsPath, resolver.Count())
+		}
 	}
-	a, err := parseSummaryFile(file)
+	a, err := parseSummaryFile(file, bucketMs)
 	if err != nil {
 		return err
 	}
 	a.maps = resolver
+	if asJSON {
+		rep := a.buildJSONReport(top, mapsPath)
+		if diff != "" {
+			b, err := parseSummaryFile(diff, bucketMs)
+			if err != nil {
+				return err
+			}
+			b.maps = resolver
+			rep.Diff = buildSummaryDiffJSON(a, b, top)
+		}
+		data, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
 	a.printSummary(top)
 	if diff != "" {
-		b, err := parseSummaryFile(diff)
+		b, err := parseSummaryFile(diff, bucketMs)
 		if err != nil {
 			return err
 		}
