@@ -68,7 +68,9 @@ func (a *summaryAgg) addJSON(line []byte) {
 	}
 	a.noteTS(ev.Ts)
 	if ev.Event != "sys_enter" {
-		a.exits++
+		if ev.Event == "sys_exit" {
+			a.exits++
+		}
 		return
 	}
 	a.enter++
