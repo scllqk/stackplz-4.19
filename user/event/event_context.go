@@ -260,6 +260,13 @@ func (this *ContextEvent) GetStackTrace(s string) string {
 
 func (this *ContextEvent) ParseContextStack() (err error) {
 	this.Stackinfo = ""
+	// 解栈完成后释放 8KB 的原始栈数据：事件对象还要排在 worker 队列里等输出，
+	// 高负载 --stack 时队列积压会把「每条事件持有 raw+unwind 两份 8KB」放大成百 MB RSS
+	defer func() {
+		if this.UnwindBuffer != nil {
+			this.UnwindBuffer.Data = nil
+		}
+	}()
 	if this.rec.ExtraOptions.UnwindStack {
 		// 读取完整的栈数据和寄存器数据 并解析为 UnwindBuf 结构体
 		this.UnwindBuffer = &UnwindBuf{}

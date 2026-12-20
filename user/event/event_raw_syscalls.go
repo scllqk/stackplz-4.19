@@ -73,6 +73,9 @@ func (this *SyscallEvent) ParseContext() (err error) {
     if this.mconf.AutoResume {
         LetItResume(this.Pid)
     }
+    // 解析完即释放 perf 原始样本与 buffer（含 8KB 栈采样），避免队列积压时每条事件长期持有
+    this.rec.RawSample = nil
+    this.buf = nil
     return nil
 }
 

@@ -97,6 +97,11 @@ func (this *BrkEvent) GetPid() uint32 {
 
 func (this *BrkEvent) ParseContextStack() {
     this.Stackinfo = ""
+    defer func() {
+        if this.UnwindBuffer != nil {
+            this.UnwindBuffer.Data = nil
+        }
+    }()
     if this.rec.ExtraOptions.UnwindStack {
         // 读取完整的栈数据和寄存器数据 并解析为 UnwindBuf 结构体
         this.UnwindBuffer = &UnwindBuf{}
