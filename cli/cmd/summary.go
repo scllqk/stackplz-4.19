@@ -221,8 +221,13 @@ func splitSummaryKey(k string) (string, string) {
 	return k, ""
 }
 
-func (a *summaryAgg) resolvedSuffix(addr string) string {
+func (a *summaryAgg) resolvedSuffix(addr, off string) string {
 	if a.maps == nil {
+		return ""
+	}
+	// 日志里已有 --getoff 偏移时不重复打印；只补空偏移或 NOTFOUND/UNKNOWN（老日志/匿名段）
+	need := off == "" || strings.Contains(off, "NOTFOUND") || strings.Contains(off, "UNKNOWN") || strings.Contains(off, "UNNKOWN")
+	if !need {
 		return ""
 	}
 	u, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(addr), "0x"), 16, 64)
@@ -248,12 +253,12 @@ func (a *summaryAgg) printSummary(top int) {
 	fmt.Printf("-- top lr:\n")
 	for _, kv := range topNSummary(a.lrs, top) {
 		addr, off := splitSummaryKey(kv.K)
-		fmt.Printf("  %8d  %s  %s%s\n", kv.V, addr, off, a.resolvedSuffix(addr))
+		fmt.Printf("  %8d  %s  %s%s\n", kv.V, addr, off, a.resolvedSuffix(addr, off))
 	}
 	fmt.Printf("-- top pc:\n")
 	for _, kv := range topNSummary(a.pcs, top) {
 		addr, off := splitSummaryKey(kv.K)
-		fmt.Printf("  %8d  %s  %s%s\n", kv.V, addr, off, a.resolvedSuffix(addr))
+		fmt.Printf("  %8d  %s  %s%s\n", kv.V, addr, off, a.resolvedSuffix(addr, off))
 	}
 	fmt.Printf("-- top paths:\n")
 	for _, kv := range topNSummary(a.paths, top) {
@@ -322,7 +327,7 @@ func printSummaryDiff(a, b *summaryAgg, top int) {
 	}
 	for _, d := range ld {
 		addr, off := splitSummaryKey(d.K)
-		fmt.Printf("  %+8d  (%d -> %d)  %s  %s%s\n", d.D, d.A, d.B, addr, off, a.resolvedSuffix(addr))
+		fmt.Printf("  %+8d  (%d -> %d)  %s  %s%s\n", d.D, d.A, d.B, addr, off, a.resolvedSuffix(addr, off))
 	}
 }
 
