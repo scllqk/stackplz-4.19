@@ -112,7 +112,8 @@ func extractSummaryPaths(raw json.RawMessage) []string {
 }
 
 var summaryTextRe = regexp.MustCompile(`^\[([^\]]*)\] (\w+)\(.*?\) LR:0x([0-9a-fA-F]+)(?:\(([^)]*)\))? PC:0x([0-9a-fA-F]+)(?:\(([^)]*)\))?`)
-var summaryPathRe = regexp.MustCompile(`(?:pathname|filename|path)=("?)([^",)\s]+)`)
+var summaryPathPtrRe = regexp.MustCompile(`(?:pathname|filename|path)=0x[0-9a-fA-F]+\(([^)]*)\)`)
+var summaryPathRawRe = regexp.MustCompile(`(?:pathname|filename|path)="?(/[^",)\s]+)`)
 
 func (a *summaryAgg) addText(line string) {
 	m := summaryTextRe.FindStringSubmatch(line)
@@ -127,12 +128,20 @@ func (a *summaryAgg) addText(line string) {
 	pcOff := m[6]
 	a.lrs[lr+"|"+lrOff]++
 	a.pcs[pc+"|"+pcOff]++
-	for _, pm := range summaryPathRe.FindAllStringSubmatch(line, -1) {
-		a.paths[pm[2]]++
+	for _, pm := range summaryPathPtrRe.FindAllStringSubmatch(line, -1) {
+		a.paths[pm[1]]++
 	}
-	// bracket 内容：showtime 时是 ts|pid|tid|comm，否则 pid|tid|comm
+	for _, pm := range summaryPathRawRe.FindAllStringSubmatch(line, -1) {
+		a.paths[pm[1]]++
+	}
+	// bracket 内容：GetUUID 顺序 = [uid|]ts|pid|tid|comm
+	// len>=5: uid|ts|pid|tid|comm；len==4: 视为 ts|pid|tid|comm（showuid-only 时会误当 ts，可忽略）
 	parts := strings.Split(m[1], "|")
-	if len(parts) >= 4 {
+	if len(parts) >= 5 {
+		if ts, err := strconv.ParseUint(parts[1], 10, 64); err == nil {
+			a.noteTS(ts)
+		}
+	} else if len(parts) == 4 {
 		if ts, err := strconv.ParseUint(parts[0], 10, 64); err == nil {
 			a.noteTS(ts)
 		}
