@@ -86,8 +86,16 @@ func readProcMemSnapshot() procMemSnapshot {
 			snap.pss = val
 		case "Anonymous":
 			snap.anon = val
+		case "Private_Clean":
+			snap.privClean = val
 		case "Private_Dirty":
 			snap.privDirty = val
+		case "LazyFree":
+			snap.lazyFree = val
+		case "Pss_Anon":
+			snap.pssAnon = val
+		case "Pss_File":
+			snap.pssFile = val
 		case "Shared_Clean":
 			snap.sharedClean = val
 		case "Shared_Dirty":
@@ -106,9 +114,10 @@ func logMemStats(start time.Time) {
 	elapsed := int64(time.Since(start) / time.Second)
 	const kb = 1024
 	fmt.Fprintf(os.Stderr,
-		"memstats t=%ds pid=%d rss_kb=%d pss_kb=%d anon_kb=%d priv_dirty_kb=%d shared_clean_kb=%d shared_dirty_kb=%d swap_kb=%d heap_alloc_kb=%d heap_sys_kb=%d heap_idle_kb=%d heap_inuse_kb=%d heap_released_kb=%d stack_sys_kb=%d go_sys_kb=%d heap_objects=%d num_gc=%d\n",
+		"memstats t=%ds pid=%d rss_kb=%d pss_kb=%d anon_kb=%d priv_clean_kb=%d priv_dirty_kb=%d shared_clean_kb=%d shared_dirty_kb=%d lazyfree_kb=%d pss_anon_kb=%d pss_file_kb=%d swap_kb=%d heap_alloc_kb=%d heap_sys_kb=%d heap_idle_kb=%d heap_inuse_kb=%d heap_released_kb=%d stack_sys_kb=%d go_sys_kb=%d heap_objects=%d num_gc=%d\n",
 		elapsed, os.Getpid(),
-		snap.rss, snap.pss, snap.anon, snap.privDirty, snap.sharedClean, snap.sharedDirty, snap.swap,
+		snap.rss, snap.pss, snap.anon, snap.privClean, snap.privDirty, snap.sharedClean, snap.sharedDirty,
+		snap.lazyFree, snap.pssAnon, snap.pssFile, snap.swap,
 		int64(ms.HeapAlloc)/kb, int64(ms.HeapSys)/kb, int64(ms.HeapIdle)/kb, int64(ms.HeapInuse)/kb,
 		int64(ms.HeapReleased)/kb, int64(ms.StackSys)/kb, int64(ms.Sys)/kb, ms.HeapObjects, ms.NumGC)
 }

@@ -61,12 +61,10 @@ func (a *summaryAgg) buildSummaryExport(top int) *summaryJSONExport {
 		Syscalls: []summaryJSONKV{},
 		Brk:      []summaryJSONBrk{},
 	}
-	var names []string
 	for name, count := range a.syscalls {
 		if name == "" || name == "?" {
 			continue
 		}
-		names = append(names, name)
 		exp.Syscalls = append(exp.Syscalls, summaryJSONKV{Name: name, Count: count})
 	}
 	sort.Slice(exp.Syscalls, func(i, j int) bool {
@@ -75,7 +73,10 @@ func (a *summaryAgg) buildSummaryExport(top int) *summaryJSONExport {
 		}
 		return exp.Syscalls[i].Name < exp.Syscalls[j].Name
 	})
-	sort.Strings(names)
+	var names []string
+	for _, sc := range exp.Syscalls {
+		names = append(names, sc.Name)
+	}
 	exp.SArgs = strings.Join(names, ",")
 
 	type acc struct {
