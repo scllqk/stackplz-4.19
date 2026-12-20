@@ -77,7 +77,7 @@ python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
 完整选项见 `./stackplz --help`（共 59 项）。
 
 
-## 新增（v1.3.0，2026-12-20）：离线汇总 / 就绪文件 / 断点表达式
+## 新增（v1.4.0 待发布，2026-12-20）：离线汇总 / 就绪文件 / 断点表达式
 
 ### `--summary`：日志聚合（不加载 BPF，主机或设备都能跑）
 
@@ -267,7 +267,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - RPC 断点注册改异步，并继承 `--brk-limit`（避免热点断点拖死设备）
 - 4.19 适配：自写静态偏移布局、raw_tracepoint 取调用号、`bpf_probe_read_user/_kernel`
   按地址空间选择、`bpf_send_signal*` 可用（`--kill/--tkill` 生效）
-- v1.3.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）、`--marker` 窗口标记、`--stack-fallback`/`--stack-fallback-force` 无 FP 栈回退
+- v1.4.0（待发布）：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）、`--marker` 窗口标记、`--stack-fallback`/`--stack-fallback-force` 无 FP 栈回退
 
 CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上游有的全部具备）。
 

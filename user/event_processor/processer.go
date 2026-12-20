@@ -5,6 +5,7 @@ import (
 	"log"
 	"stackplz/user/event"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,6 +21,9 @@ type EventProcessor struct {
 
 	// key为 PID+UID+COMMON等确定唯一的信息
 	workerQueue map[string]IWorker
+
+	// closed 由 Close() 置 1：之后 dispatch 丢弃排队事件，避免关闭期重置 worker 空闲计时
+	closed uint32
 
 	logger *log.Logger
 }
@@ -44,6 +48,11 @@ func (this *EventProcessor) Serve() {
 }
 
 func (this *EventProcessor) dispatch(map_e event.IEventStruct) {
+	// Close 开始后不再分发排队事件：否则 worker 每收一包就把 tickerCount 归零，
+	// 关闭窗口内 workerQueue 清不空，触发 "workerQueue is not empty" 关闭失败
+	if atomic.LoadUint32(&this.closed) != 0 {
+		return
+	}
 	// 如果需要dump那就直接写到文件中去
 	if map_e.DumpRecord() {
 		return
@@ -116,22 +125,34 @@ func (this *EventProcessor) Write(e event.IEventStruct) {
 	}
 }
 
+func (this *EventProcessor) workerCount() int {
+	this.Lock()
+	defer this.Unlock()
+	return len(this.workerQueue)
+}
+
 func (this *EventProcessor) Close() error {
-	// 关闭模块的时候 变更 tickerCount 大小 让它自己退出
-	for _, worker := range this.workerQueue {
-		worker.(*eventWorker).tickerCount = MAX_TICKER_COUNT + 1
+	// 关闭开始：之后 dispatch 不再分发新事件；worker 在最后一包后约 1.1s 空闲退出
+	// （MAX_TICKER_COUNT=10，100ms tick）。关闭期不再直接改 worker.tickerCount（旧实现会与 Run 竞态，
+	// 且排队事件不断把 tickerCount 归零，导致 workerQueue 永远清不空、返回 error 并被 Logger.Fatalf）。
+	atomic.StoreUint32(&this.closed, 1)
+	deadline := time.Now().Add(3 * time.Second)
+	last := -1
+	for {
+		n := this.workerCount()
+		if n == 0 {
+			return nil
+		}
+		if n != last {
+			this.logger.Printf("EventProcessor.Close(): waiting for %d worker(s) to flush...", n)
+			last = n
+		}
+		if time.Now().After(deadline) {
+			this.logger.Printf("EventProcessor.Close(): workerQueue is not empty:%d after wait", n)
+			return fmt.Errorf("EventProcessor.Close(): workerQueue is not empty:%d", n)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	// 等待 1s 因为输出可能没有那么快结束
-	// 或者考虑在接收到结束信号后 把日志改成只输出到文件
-	time.Sleep(1 * 500 * time.Millisecond)
-	if len(this.workerQueue) > 0 {
-		this.logger.Printf("EventProcessor.Close(): workerQueue is not empty:%d, wait 3s", len(this.workerQueue))
-		time.Sleep(3 * 500 * time.Millisecond)
-	}
-	if len(this.workerQueue) > 0 {
-		return fmt.Errorf("EventProcessor.Close(): workerQueue is not empty:%d", len(this.workerQueue))
-	}
-	return nil
 }
 
 func NewEventProcessor(logger *log.Logger) *EventProcessor {
