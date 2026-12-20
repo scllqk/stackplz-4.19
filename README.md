@@ -136,6 +136,9 @@ fallback(no-fp stack scan, 2 candidates):
 ```
 匿名段写 `anon+0x...`。正常 unwind 有帧时不触发；`--stack-fallback=false` 可关闭。
 
+调试对照：`--stack-fallback-force` 即使正常 unwind 有帧也追加 fallback 段。实测（hfbank uid 10075，openat）：
+`Backtrace: #00 libdrisk.so 0x9e3e8` 同时得到 `fallback(no-fp stack scan, 1 candidates): #00 0x7873cee840 libdrisk.so+0xbe840 [sp+0x458]`。
+
 ### `--iso` 说明
 
 `--iso`（等价 `-n iso`）的 kernel `GROUP_ISO` 覆盖 uid 99000-99999（zygote fork 的 isolated service 每次 uid 变化也能覆盖），无需再手写 `-u 99000-99999`；只是没有包名可解析 maps 路径（root.go 已对 90000-99999 跳过包解析）。
@@ -264,7 +267,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - RPC 断点注册改异步，并继承 `--brk-limit`（避免热点断点拖死设备）
 - 4.19 适配：自写静态偏移布局、raw_tracepoint 取调用号、`bpf_probe_read_user/_kernel`
   按地址空间选择、`bpf_send_signal*` 可用（`--kill/--tkill` 生效）
-- v1.3.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）、`--marker` 窗口标记、`--stack-fallback` 无 FP 栈回退
+- v1.3.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）、`--marker` 窗口标记、`--stack-fallback`/`--stack-fallback-force` 无 FP 栈回退
 
 CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上游有的全部具备）。
 
