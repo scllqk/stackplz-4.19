@@ -729,7 +729,7 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) error {
 		this.PointArgs = append(this.PointArgs, point)
 		this.SysWhitelist = append(this.SysWhitelist, uint32(point.Nr))
 	}
-	if len(this.PointArgs) == 0 {
+	if this.TraceMode != TRACE_ALL && len(this.PointArgs) == 0 {
 		this.Enable = false
 	}
 	return nil
@@ -818,6 +818,10 @@ type ModuleConfig struct {
 	Is32Bit            bool
 	// Arch32Reason 记录自动检测到 32 位目标的原因（非空时 root 会打印一行确认）
 	Arch32Reason string
+	// Arch32Err 非空时 root 直接报错（如 --iso 同时命中 32/64 位进程，无法共用一套表）
+	Arch32Err string
+	// Arch32Forced 记录 --force-arch32 显式覆盖（root 打印确认）
+	Arch32Forced bool
 	Buffer       uint32
 	MaxOp        uint32
 	BrkPid       int
@@ -901,6 +905,30 @@ func (this *ModuleConfig) detect32BitTarget(gconfig *GlobalConfig) string {
 			}
 		}
 	}
+	// --iso / -n iso / -u 90000-99999：isolated uid 没有安装包可查 primaryCpuAbi，
+	// 直接扫运行中的 isolated 进程 ELF class；32/64 混合时无法共用一套 syscall 表。
+	isoUIDs := map[uint32]bool{}
+	for _, uid := range this.UidWhitelist {
+		if uid >= 90000 && uid <= 99999 {
+			isoUIDs[uid] = true
+		}
+	}
+	useIsoAll := gconfig.Iso || (this.TraceGroup&util.GROUP_ISO) != 0
+	if useIsoAll || len(isoUIDs) > 0 {
+		var allowed map[uint32]bool
+		if !useIsoAll {
+			allowed = isoUIDs
+		}
+		scan := util.ScanIsolatedProcesses(allowed)
+		if scan.Has32 && scan.Has64 {
+			this.Arch32Err = fmt.Sprintf("mixed 32/64-bit isolated processes detected (32-bit pid=%d uid=%d, 64-bit pid=%d uid=%d); --iso cannot use both syscall tables in one run, use --force-arch32 or narrow with -u/-p",
+				scan.Pid32, scan.Uid32, scan.Pid64, scan.Uid64)
+			return ""
+		}
+		if scan.Has32 {
+			return fmt.Sprintf("isolated uid=%d pid=%d ELF32", scan.Uid32, scan.Pid32)
+		}
+	}
 	return ""
 }
 
@@ -925,12 +953,16 @@ func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
 	this.Debug = gconfig.Debug
 	this.Is32Bit = false
 	this.Arch32Reason = ""
+	this.Arch32Err = ""
+	this.Arch32Forced = false
 	// 32 位目标自动切换到 ARM32 系统调用表/寄存器布局：
 	//   -p / 运行中的 -n 包进程：按 /proc/<pid>/exe ELF class 判断
 	//   -u / 尚未启动的 -n 包：按运行中进程 uid 扫描 + dumpsys primaryCpuAbi
+	//   --iso / isolated uid：扫描 90000-99999 运行中进程的 ELF class
 	// --force-arch32 用于强制覆盖（如 32 位 isolated service 无法从包名推断时）
 	if gconfig.ForceArch32 {
 		this.Is32Bit = true
+		this.Arch32Forced = true
 		SetArch32(true)
 	} else if reason := this.detect32BitTarget(gconfig); reason != "" {
 		this.Is32Bit = true

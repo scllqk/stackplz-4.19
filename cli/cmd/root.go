@@ -369,6 +369,12 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	// 后面更新map的时候不影响 列表不去重也行
 
 	mconfig.InitCommonConfig(gconfig)
+	if mconfig.Arch32Err != "" {
+		return fmt.Errorf("%s", mconfig.Arch32Err)
+	}
+	if mconfig.Arch32Forced {
+		Logger.Printf("arch force: --force-arch32 -> aarch32 syscall table")
+	}
 	if mconfig.Arch32Reason != "" {
 		Logger.Printf("arch auto: 32-bit target detected (%s) -> aarch32 syscall table", mconfig.Arch32Reason)
 	}

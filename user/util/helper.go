@@ -463,20 +463,97 @@ func RunCommand(executable string, args ...string) (string, error) {
 
 // Is32BitProcess 读取 /proc/<pid>/exe 的 ELF 头判断是否 32 位进程。
 // ARM32 进程在 64 位内核上走 compat 路径，系统调用号与 arm64 不同。
-func Is32BitProcess(pid int) bool {
+// ProcessELFClass 读取 /proc/<pid>/exe 的 ELF class（1=ELF32, 2=ELF64, 0=未知/不可读）。
+func ProcessELFClass(pid int) byte {
 	f, err := os.Open(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {
-		return false
+		return 0
 	}
 	defer f.Close()
 	header := make([]byte, 5)
 	if _, err := f.Read(header); err != nil {
-		return false
+		return 0
 	}
 	if header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F' {
-		return false
+		return 0
 	}
-	return header[4] == 1 // ELFCLASS32
+	if header[4] == 1 || header[4] == 2 {
+		return header[4]
+	}
+	return 0
+}
+
+func Is32BitProcess(pid int) bool {
+	return ProcessELFClass(pid) == 1 // ELFCLASS32
+}
+
+// IsolatedArchScan 是 isolated uid 进程（90000-99999）的架构扫描结果。
+type IsolatedArchScan struct {
+	Found bool
+	Has32 bool
+	Has64 bool
+	Pid32 int
+	Pid64 int
+	Uid32 uint32
+	Uid64 uint32
+}
+
+// ScanIsolatedProcesses 扫描当前 isolated 进程的 ELF class；allowedUIDs 非 nil 时只统计其中的 uid。
+func ScanIsolatedProcesses(allowedUIDs map[uint32]bool) (scan IsolatedArchScan) {
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	self := os.Getpid()
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil || pid <= 0 || pid == self {
+			continue
+		}
+		content, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		if err != nil {
+			continue
+		}
+		var uid uint32
+		for _, line := range strings.Split(string(content), "\n") {
+			if !strings.HasPrefix(line, "Uid:") {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if v, err := strconv.ParseUint(fields[1], 10, 32); err == nil {
+					uid = uint32(v)
+				}
+			}
+			break
+		}
+		if uid < 90000 || uid > 99999 {
+			continue
+		}
+		if allowedUIDs != nil && !allowedUIDs[uid] {
+			continue
+		}
+		cls := ProcessELFClass(pid)
+		if cls != 1 && cls != 2 {
+			continue
+		}
+		scan.Found = true
+		if cls == 1 {
+			if !scan.Has32 {
+				scan.Has32 = true
+				scan.Pid32 = pid
+				scan.Uid32 = uid
+			}
+		} else if !scan.Has64 {
+			scan.Has64 = true
+			scan.Pid64 = pid
+			scan.Uid64 = uid
+		}
+	}
+	return
 }
 
 // ScanUidProcesses 扫描 /proc 判断指定 uid 是否有进程、其中是否有 32 位进程。
