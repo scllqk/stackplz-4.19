@@ -391,8 +391,12 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	}
 
 	// 2. hook syscall
-	mconfig.SysCallConf.Parse_SysWhitelist(gconfig)
-	mconfig.SysCallConf.Parse_SysBlacklist(gconfig.NoSysCall)
+	if err := mconfig.SysCallConf.Parse_SysWhitelist(gconfig); err != nil {
+		return err
+	}
+	if err := mconfig.SysCallConf.Parse_SysBlacklist(gconfig.NoSysCall); err != nil {
+		return err
+	}
 
 	// 4. watch breakpoint
 	var brk_base uint64 = 0x0

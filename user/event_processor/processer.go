@@ -22,8 +22,11 @@ type EventProcessor struct {
 	// key为 PID+UID+COMMON等确定唯一的信息
 	workerQueue map[string]IWorker
 
-	// closed 由 Close() 置 1：之后 dispatch 丢弃排队事件，避免关闭期重置 worker 空闲计时
-	closed uint32
+	// 关闭协调：Close() 关闭 closeReq → Serve 把 incoming 剩余事件全部分发完 → 关闭 serveDone
+	closeReq      chan struct{}
+	serveDone     chan struct{}
+	closeOnce     sync.Once
+	serveStarted  uint32
 
 	logger *log.Logger
 }
@@ -35,24 +38,34 @@ func (this *EventProcessor) GetLogger() *log.Logger {
 func (this *EventProcessor) init() {
 	this.incoming = make(chan event.IEventStruct, MAX_INCOMING_CHAN_LEN)
 	this.workerQueue = make(map[string]IWorker, MAX_PARSER_QUEUE_LEN)
+	this.closeReq = make(chan struct{})
+	this.serveDone = make(chan struct{})
 }
 
 // Write event 处理器读取事件
 func (this *EventProcessor) Serve() {
+	atomic.StoreUint32(&this.serveStarted, 1)
 	for {
 		select {
 		case e := <-this.incoming:
 			this.dispatch(e)
+		case <-this.closeReq:
+			// 关闭请求：把 incoming 里已缓冲的事件全部分发给 worker 后再退出，
+			// 保证 SIGTERM 时在途事件不丢（仍由 worker 正常解析输出）
+			for {
+				select {
+				case e := <-this.incoming:
+					this.dispatch(e)
+				default:
+					close(this.serveDone)
+					return
+				}
+			}
 		}
 	}
 }
 
 func (this *EventProcessor) dispatch(map_e event.IEventStruct) {
-	// Close 开始后不再分发排队事件：否则 worker 每收一包就把 tickerCount 归零，
-	// 关闭窗口内 workerQueue 清不空，触发 "workerQueue is not empty" 关闭失败
-	if atomic.LoadUint32(&this.closed) != 0 {
-		return
-	}
 	// 如果需要dump那就直接写到文件中去
 	if map_e.DumpRecord() {
 		return
@@ -132,11 +145,19 @@ func (this *EventProcessor) workerCount() int {
 }
 
 func (this *EventProcessor) Close() error {
-	// 关闭开始：之后 dispatch 不再分发新事件；worker 在最后一包后约 1.1s 空闲退出
-	// （MAX_TICKER_COUNT=10，100ms tick）。关闭期不再直接改 worker.tickerCount（旧实现会与 Run 竞态，
-	// 且排队事件不断把 tickerCount 归零，导致 workerQueue 永远清不空、返回 error 并被 Logger.Fatalf）。
-	atomic.StoreUint32(&this.closed, 1)
-	deadline := time.Now().Add(3 * time.Second)
+	// 1) 停止接收：让 Serve 把 incoming 已入队事件全部分发完（不丢在途事件）
+	// 2) 等 worker 在最后一包后自然空闲退出（MAX_TICKER_COUNT=10，100ms tick ≈ 1.1s）；
+	//    关闭期不再直接写 worker.tickerCount（旧实现既有 data race，又会因新事件不断归零而永远清不空）。
+	if atomic.LoadUint32(&this.serveStarted) != 0 {
+		this.closeOnce.Do(func() { close(this.closeReq) })
+		select {
+		case <-this.serveDone:
+		case <-time.After(2 * time.Second):
+			// Serve 仍在把大缓冲事件写入已满的 worker 通道时可能超时；不阻塞退出
+			this.logger.Printf("EventProcessor.Close(): Serve drain timed out, waiting workers anyway")
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
 	last := -1
 	for {
 		n := this.workerCount()

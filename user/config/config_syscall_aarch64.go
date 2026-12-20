@@ -184,6 +184,21 @@ func GetSyscallPointByName(name string) *SyscallPoint {
 	return activeSyscallPoints().GetPointByName(name)
 }
 
+// FindSyscallPointByName 与 GetSyscallPointByName 相同，但找不到时返回 nil（不 panic），
+// 用于解析用户输入的 -s/-n 名单，避免 32 位目标写 aarch64 独有名字时整个进程崩溃。
+func FindSyscallPointByName(name string) *SyscallPoint {
+	return activeSyscallPoints().FindPointByName(name)
+}
+
+func (this *SyscallPoints) FindPointByName(name string) *SyscallPoint {
+	for _, point := range this.points {
+		if point.Name == name {
+			return point
+		}
+	}
+	return nil
+}
+
 func GetSyscallPointByNR(nr uint32) *SyscallPoint {
 	return activeSyscallPoints().GetPointByNR(nr)
 }

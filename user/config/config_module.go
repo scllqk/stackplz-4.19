@@ -519,10 +519,10 @@ func (this *SyscallConfig) HasWhitelistNr(nr uint32) bool {
 	return false
 }
 
-func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
+func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) error {
 	if gconfig.SysCall == "" && len(gconfig.ConfigFiles) == 0 {
 		this.Enable = false
-		return
+		return nil
 	}
 	this.Enable = true
 	this.TraceMode = TRACE_COMMON
@@ -625,8 +625,18 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
 				}
 			}
 		}
-		return
+		return nil
 	}
+
+	// 用户显式写出的 syscall 名（%预设展开项不算）：显式写错直接报错；预设项在某架构缺名字 → 别名或跳过
+	explicit_names := map[string]bool{}
+	for _, raw := range strings.Split(gconfig.SysCall, ",") {
+		nm := strings.TrimSpace(strings.SplitN(raw, ":", 2)[0])
+		if nm != "" && !strings.HasPrefix(nm, "%") && nm != "all" {
+			explicit_names[nm] = true
+		}
+	}
+	arch_alias := map[string]string{"mmap": "mmap2", "newfstatat": "fstatat64"}
 
 	for _, v := range unique_items {
 		var index_items [][]uint32
@@ -649,7 +659,23 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
 				index_items = append(index_items, items)
 			}
 		}
-		point := GetSyscallPointByName(syscall_name)
+		point := FindSyscallPointByName(syscall_name)
+		if point == nil && !explicit_names[syscall_name] {
+			if alias, ok := arch_alias[syscall_name]; ok {
+				point = FindSyscallPointByName(alias)
+			}
+			if point == nil {
+				// 预设展开项在当前架构表不存在（如 aarch32 表无 mmap/newfstatat）→ 跳过
+				continue
+			}
+		}
+		if point == nil {
+			arch := "aarch64"
+			if IsArch32() {
+				arch = "aarch32 (use ARM32 syscall name, e.g. mmap -> mmap2)"
+			}
+			return fmt.Errorf("unknown syscall name %q for %s table", syscall_name, arch)
+		}
 		for i, items := range index_items {
 			str_a_idx := 0
 			for _, point_arg := range point.EnterPointArgs {
@@ -706,17 +732,22 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
 	if len(this.PointArgs) == 0 {
 		this.Enable = false
 	}
+	return nil
 }
 
-func (this *SyscallConfig) Parse_SysBlacklist(text string) {
+func (this *SyscallConfig) Parse_SysBlacklist(text string) error {
 	if text == "" {
-		return
+		return nil
 	}
 	items := strings.Split(text, ",")
 	for _, v := range items {
-		point := GetSyscallPointByName(v)
+		point := FindSyscallPointByName(v)
+		if point == nil {
+			return fmt.Errorf("unknown syscall name %q in blacklist", v)
+		}
 		this.SysBlacklist = append(this.SysBlacklist, uint32(point.Nr))
 	}
+	return nil
 }
 
 func (this *SyscallConfig) IsEnable() bool {
