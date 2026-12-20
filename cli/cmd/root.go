@@ -492,7 +492,11 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 	}
 	if mconfig.SysCallConf.Enable {
 		enable_hook = true
-		logger.Printf("hook syscall count:%d", len(mconfig.SysCallConf.SysWhitelist))
+		if mconfig.SysCallConf.TraceMode == config.TRACE_ALL {
+			logger.Printf("hook syscall count:all (%d)", len(config.GetAllPoints()))
+		} else {
+			logger.Printf("hook syscall count:%d", len(mconfig.SysCallConf.SysWhitelist))
+		}
 	}
 	if mconfig.BrkAddr > 0 {
 		enable_hook = true
