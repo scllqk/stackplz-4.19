@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// summaryStats 收集 v1.6.0 的深化统计：栈帧/调用栈热点、ret/errno、
+// summaryStats 收集 v1.5.0 的深化统计：栈帧/调用栈热点、ret/errno、
 // enter->exit 配对耗时、pid/tid/comm 分布、时间桶。
 type summaryStats struct {
 	frames map[string]int
@@ -73,6 +73,8 @@ var summaryErrnoNames = map[int]string{
 	29: "ESPIPE", 30: "EROFS", 31: "EMLINK", 32: "EPIPE", 33: "EDOM",
 	34: "ERANGE", 35: "EDEADLK", 36: "ENAMETOOLONG", 37: "ENOLCK",
 	38: "ENOSYS", 39: "ENOTEMPTY", 40: "ELOOP", 75: "EOVERFLOW",
+	88: "ENOTSOCK", 95: "EOPNOTSUPP", 97: "EAFNOSUPPORT", 98: "EADDRINUSE",
+	99: "EADDRNOTAVAIL", 103: "ECONNABORTED", 104: "ECONNRESET",
 	110: "ETIMEDOUT", 111: "ECONNREFUSED", 112: "EHOSTDOWN", 113: "EHOSTUNREACH",
 	115: "EINPROGRESS", 125: "ECANCELED",
 }
@@ -560,7 +562,7 @@ func (a *summaryAgg) buildJSONReport(top int, mapsPath string) *summaryJSONRepor
 	}
 	rep.Rets = rets
 	for _, kv := range topNSummary(st.errnos, top) {
-		rep.Errnors = append(rep.Errnors, summaryJSONKV{Name: kv.K, Count: kv.V})
+		rep.Errnos = append(rep.Errnos, summaryJSONKV{Name: kv.K, Count: kv.V})
 	}
 	var durs []summaryJSONDuration
 	for name, d := range st.durations {
