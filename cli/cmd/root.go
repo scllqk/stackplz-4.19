@@ -1076,22 +1076,46 @@ func writeReadyFile(path string, modules int) {
 	Logger.Printf("ready file: %s", path)
 }
 
+// elfClassAt 读取文件头前 5 字节，返回 ELFCLASS32(1)/ELFCLASS64(2)，失败返回 0。
+func elfClassAt(path string) byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var hdr [5]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return 0
+	}
+	if hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F' {
+		return 0
+	}
+	if hdr[4] == 1 || hdr[4] == 2 {
+		return hdr[4]
+	}
+	return 0
+}
+
 // resolveLibBase 返回 pid 的 maps 中该 so 的最低映射起点（=模块加载基址）。
-// lib 可为全路径或 basename。
+// lib 可为全路径或 basename；同名库存在多架构时优先匹配目标 ELF class。
 func resolveLibBase(pid uint32, lib string) (uint64, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
 	if err != nil {
 		return 0, err
 	}
-	var best uint64
-	found := false
+	targetClass := elfClassAt(fmt.Sprintf("/proc/%d/exe", pid))
+	var bestClass uint64
+	foundClass := false
+	var bestAny uint64
+	foundAny := false
 	base := filepath.Base(lib)
+	classCache := map[string]byte{}
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 6 {
 			continue
 		}
-		path := fields[5]
+		path := strings.Join(fields[5:], " ")
 		if path != lib && filepath.Base(path) != base {
 			continue
 		}
@@ -1103,13 +1127,29 @@ func resolveLibBase(pid uint32, lib string) (uint64, error) {
 		if perr != nil {
 			continue
 		}
-		if !found || start < best {
-			best = start
-			found = true
+		if !foundAny || start < bestAny {
+			bestAny = start
+			foundAny = true
+		}
+		cls, ok := classCache[path]
+		if !ok {
+			cls = elfClassAt(path)
+			classCache[path] = cls
+		}
+		// 同进程可能同时映射多架构同名库（system_server 的 lib/bionic/libc.so 与
+		// lib64/bionic/libc.so）；优先选与目标 ELF class 一致的候选，避免装错 base。
+		if targetClass != 0 && cls == targetClass {
+			if !foundClass || start < bestClass {
+				bestClass = start
+				foundClass = true
+			}
 		}
 	}
-	if !found {
+	if foundClass {
+		return bestClass, nil
+	}
+	if !foundAny {
 		return 0, fmt.Errorf("lib %q not found in /proc/%d/maps", lib, pid)
 	}
-	return best, nil
+	return bestAny, nil
 }
