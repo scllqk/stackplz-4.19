@@ -593,7 +593,7 @@ func runFunc(command *cobra.Command, args []string) {
 	if runMods > 0 {
 		Logger.Printf("start %d modules", runMods)
 		if gconfig.ReadyFile != "" {
-			writeReadyFile(gconfig.ReadyFile, runMods)
+			writeReadyFile(gconfig.ReadyFile, int(runMods))
 		}
 		go func() {
 			scanner := bufio.NewScanner(os.Stdin)
