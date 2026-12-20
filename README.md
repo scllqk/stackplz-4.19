@@ -116,6 +116,30 @@ python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
 ```
 等价于 `--brk-lib libexec.so --brk 0xc4190:w`，但自动解析 base，支持 basename。
 
+### `--marker <substr>`：事件窗口标记
+
+事件输出（文本/JSON）里包含该子串时，在该事件之前插一行标记：
+- 文本：`[MARK] <substr> ts=<ns> pid=<pid> tid=<tid> comm=<comm>`
+- JSON：`{"event":"marker","marker":"<substr>","ts":...,"pid":...,"tid":...,"comm":"..."}`
+- 例：`--marker /data/local/tmp/MK_ENTER`（事件本身仍会输出）。`--summary` 忽略 marker 行（enter/exit 不计数）。
+
+### `--stack-fallback`（默认开）：无 FP unwinder 回退
+
+`--stack` 时 unwinder（libunwindstack/StackPlzV2）依赖 frame pointer，VMP 匿名段等无 FP 代码会返回 0 帧。
+此时对内核采回的 `[sp, sp+stack_size)` 原始栈做保守扫描：可执行映射里的 8 字节值视为候选返回地址
+（剥 arm64 PAC/TBI、剔除 pc/lr、去重、最多 12 条、最多扫 4KB），输出：
+
+```
+fallback(no-fp stack scan, 2 candidates):
+#00 0x79fa8d9040 libc.so+0xf079c [sp+0x40]
+#01 0x79fa90779c libexec.so+0xc4190 [sp+0x58]
+```
+匿名段写 `anon+0x...`。正常 unwind 有帧时不触发；`--stack-fallback=false` 可关闭。
+
+### `--iso` 说明
+
+`--iso`（等价 `-n iso`）的 kernel `GROUP_ISO` 覆盖 uid 99000-99999（zygote fork 的 isolated service 每次 uid 变化也能覆盖），无需再手写 `-u 99000-99999`；只是没有包名可解析 maps 路径（root.go 已对 90000-99999 跳过包解析）。
+
 
 ## 32 位进程
 
@@ -240,7 +264,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - RPC 断点注册改异步，并继承 `--brk-limit`（避免热点断点拖死设备）
 - 4.19 适配：自写静态偏移布局、raw_tracepoint 取调用号、`bpf_probe_read_user/_kernel`
   按地址空间选择、`bpf_send_signal*` 可用（`--kill/--tkill` 生效）
-- v1.3.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）
+- v1.3.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）、`--marker` 窗口标记、`--stack-fallback` 无 FP 栈回退
 
 CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上游有的全部具备）。
 

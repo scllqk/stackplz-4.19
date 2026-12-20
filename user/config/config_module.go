@@ -777,6 +777,8 @@ type ModuleConfig struct {
 	UnwindStack bool
 	ManualStack bool
 	StackSize   uint32
+	StackFallback bool
+	Marker        string
 	ShowRegs    bool
 	GetOff      bool
 	RegName     string
@@ -820,6 +822,8 @@ func (this *ModuleConfig) InitCommonConfig(gconfig *GlobalConfig) {
 	this.Buffer = gconfig.Buffer
 	this.UnwindStack = gconfig.UnwindStack
 	this.ManualStack = gconfig.ManualStack
+	this.StackFallback = gconfig.StackFallback
+	this.Marker = gconfig.Marker
 	if gconfig.StackSize&7 != 0 {
 		panic(fmt.Sprintf("dump stack size %d is not 8-byte aligned.", gconfig.StackSize))
 	}

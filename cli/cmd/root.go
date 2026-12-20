@@ -833,6 +833,8 @@ func init() {
 	// 堆栈输出设定
 	rootCmd.PersistentFlags().BoolVar(&gconfig.ManualStack, "mstack", false, "manual parse stack")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.UnwindStack, "stack", false, "enable unwindstack")
+	rootCmd.PersistentFlags().BoolVar(&gconfig.StackFallback, "stack-fallback", true, "when unwind yields no frames (no-FP/VMP code), conservative stack scan for return addresses")
+	rootCmd.PersistentFlags().StringVar(&gconfig.Marker, "marker", "", "prepend a MARK line before events whose args contain this substring")
 	rootCmd.PersistentFlags().Uint32VarP(&gconfig.StackSize, "stack-size", "", 8192, "stack dump size, default 8192 bytes, max 65528 bytes")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.ShowRegs, "regs", false, "show regs")
 	rootCmd.PersistentFlags().BoolVar(&gconfig.GetOff, "getoff", false, "try get pc and lr offset")

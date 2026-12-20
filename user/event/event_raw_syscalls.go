@@ -3,6 +3,7 @@ package event
 import (
     "encoding/json"
     "fmt"
+    "strings"
     "stackplz/user/common"
     "stackplz/user/config"
     "stackplz/user/util"
@@ -139,28 +140,52 @@ func (this *SyscallEvent) String() string {
     if this.EventId == SYSCALL_ENTER {
         this.Stack_str = this.GetStackTrace(this.Stack_str)
     }
+    var out string
     if this.mconf.FmtJson {
         data, err := json.Marshal(this)
         if err != nil {
             panic(err)
         }
+        out = string(data)
+    } else {
+        var base_str string
+        base_str = fmt.Sprintf("[%s] %s%s", this.GetUUID(), this.nr_point.Name, this.PointStr)
+        if this.EventId == SYSCALL_ENTER {
+            var lr_str string
+            var pc_str string
+            if this.mconf.GetOff {
+                lr_str = fmt.Sprintf("LR:0x%x(%s)", this.LR, this.GetOffset(this.LR))
+                pc_str = fmt.Sprintf("PC:0x%x(%s)", this.PC, this.GetOffset(this.PC))
+            } else {
+                lr_str = fmt.Sprintf("LR:0x%x", this.LR)
+                pc_str = fmt.Sprintf("PC:0x%x", this.PC)
+            }
+            base_str = fmt.Sprintf("%s %s %s SP:0x%x", base_str, lr_str, pc_str, this.SP)
+        }
+        out = base_str + this.Stack_str
+    }
+    // --marker：事件输出包含 marker 子串时，前置一行 MARK（窗口起点/终点），
+    // 文本模式 "[MARK] <marker> ts=.. pid=.. tid=.. comm=.."，JSON 模式 {"event":"marker",...}
+    if this.mconf.Marker != "" && strings.Contains(out, this.mconf.Marker) {
+        out = this.markerLine() + "\n" + out
+    }
+    return out
+}
+
+func (this *SyscallEvent) markerLine() string {
+    comm := util.B2STrim(this.Comm[:])
+    if this.mconf.FmtJson {
+        data, _ := json.Marshal(map[string]any{
+            "event":  "marker",
+            "marker": this.mconf.Marker,
+            "ts":     this.Ts,
+            "pid":    this.Pid,
+            "tid":    this.Tid,
+            "comm":   comm,
+        })
         return string(data)
     }
-    var base_str string
-    base_str = fmt.Sprintf("[%s] %s%s", this.GetUUID(), this.nr_point.Name, this.PointStr)
-    if this.EventId == SYSCALL_ENTER {
-        var lr_str string
-        var pc_str string
-        if this.mconf.GetOff {
-            lr_str = fmt.Sprintf("LR:0x%x(%s)", this.LR, this.GetOffset(this.LR))
-            pc_str = fmt.Sprintf("PC:0x%x(%s)", this.PC, this.GetOffset(this.PC))
-        } else {
-            lr_str = fmt.Sprintf("LR:0x%x", this.LR)
-            pc_str = fmt.Sprintf("PC:0x%x", this.PC)
-        }
-        base_str = fmt.Sprintf("%s %s %s SP:0x%x", base_str, lr_str, pc_str, this.SP)
-    }
-    return base_str + this.Stack_str
+    return fmt.Sprintf("[MARK] %s ts=%d pid=%d tid=%d comm=%s", this.mconf.Marker, this.Ts, this.Pid, this.Tid, comm)
 }
 
 func (this *SyscallEvent) Clone() IEventStruct {

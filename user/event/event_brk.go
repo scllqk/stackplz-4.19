@@ -113,6 +113,7 @@ func (this *BrkEvent) ParseContextStack() {
         opt.ShowPC = this.mconf.ShowPC
         if LibHasV2() {
             this.Stackinfo = ParseStackV2(int(this.GetPid()), opt, this.UnwindBuffer)
+            this.applyStackFallback()
             return
         }
         // 立刻获取堆栈信息 对于某些hook点前后可能导致maps发生变化的 堆栈可能不准确
@@ -128,9 +129,11 @@ func (this *BrkEvent) ParseContextStack() {
             } else {
                 this.Stackinfo = info
             }
+            this.applyStackFallback()
             return
         }
         this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
+        this.applyStackFallback()
     } else if this.rec.ExtraOptions.ShowRegs {
         err := this.RegsBuffer.ParseContext(this.buf)
         if err != nil {

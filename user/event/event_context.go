@@ -283,6 +283,7 @@ func (this *ContextEvent) ParseContextStack() (err error) {
 			// 能读目标进程的 ELF/符号，也不依赖 maps 文本；StackPlz 只拿到离线栈缓冲
 			// （[sp, sp+dyn)），读不到 ELF 头，Unwind() 第一帧就会失败（表现为 0 帧）。
 			this.Stackinfo = ParseStackV2(int(this.Pid), opt, this.UnwindBuffer)
+			this.applyStackFallback()
 			return nil
 		}
 		// 立刻获取堆栈信息 对于某些hook点前后可能导致maps发生变化的 堆栈可能不准确
@@ -299,9 +300,11 @@ func (this *ContextEvent) ParseContextStack() (err error) {
 			} else {
 				this.Stackinfo = info
 			}
+			this.applyStackFallback()
 			return nil
 		}
 		this.Stackinfo = ParseStack(content, opt, this.UnwindBuffer)
+		this.applyStackFallback()
 	} else if this.rec.ExtraOptions.ShowRegs {
 		err = this.RegsBuffer.ParseContext(this.buf)
 		if err != nil {

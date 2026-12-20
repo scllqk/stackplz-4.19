@@ -39,6 +39,10 @@ type GlobalConfig struct {
 	UnwindStack bool
 	ManualStack bool
 	StackSize   uint32
+	// StackFallback: unwinder 0 帧（无 FP / VMP 匿名段代码）时保守扫描栈找返回地址，默认开
+	StackFallback bool
+	// Marker: 事件参数包含该子串时，在该事件前插一行 MARK（窗口标记，默认空）
+	Marker string
 	ShowRegs    bool
 	GetOff      bool
 	KillSignal  string
