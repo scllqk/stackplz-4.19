@@ -473,7 +473,7 @@ type summaryJSONReport struct {
 	Frames         []summaryJSONKV       `json:"frames"`
 	Stacks         []summaryJSONKV       `json:"stacks"`
 	Rets           []summaryJSONRet      `json:"rets"`
-	Errnors        []summaryJSONKV       `json:"errnors"`
+	Errnos         []summaryJSONKV       `json:"errnos"`
 	DurPaired      int                   `json:"duration_paired"`
 	DurPairsNoTs   int                   `json:"duration_pairs_no_ts"`
 	UnpairedEnters int                   `json:"unpaired_enters"`
