@@ -5,7 +5,8 @@
 （基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
 在 Android 14（API 34）上真机验证。
 
-- 当前版本：**v1.4.0**（2026-12-20）
+- 当前 main：**v1.5.0 待发布**（新增单实例 flock、`-n/-u` 32 位自动识别、`--maps-out` 快照与匿名/VMP 符号化、`--summary-maps`）
+- 最新发布：**v1.4.0**（2026-12-20）
 - 发布页：[Releases · v1.4.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.4.0)
   - 资产：`stackplz-mystic`（arm64 可执行，~9.6 MB）+ `SHA256SUMS`；`stackplz-mystic` SHA256 `c15f589fabeff305038290e674237c295de0aa997ce6d14b70127d218b344659`
 - 发布产物：单个 arm64 可执行文件（约 9.6 MB），BPF 对象与解栈库全部内嵌
@@ -33,6 +34,9 @@
 | 窗口标记 `--marker` | 命中 2 行（`[MARK] ... comm=sh` / `comm=cat`），`--summary` 不计入 enter/exit |
 | 无 FP 栈回退 `--stack-fallback` | 强制追加实测 83 事件：`libdrisk.so+0xbe840 [sp+0x458]`；正常有帧时不触发 |
 | v1.4.0 稳定性回归 | 30s soak：exit=0、close_err=0、panic=0（TotalLost 随负载/缓冲区而定）；低负载 SIGTERM enter=11/exit=11/dropped=0；`--jstack` system_server 命中 `boot.oat` 帧；uprobe 212 事件 exit=0 |
+| 单实例互斥 `--lock-file` | 第二实例 1s 退出 exit=1，打印 holder pid/argv；第一实例退出后可正常重启（实测 ready=15s） |
+| 32 位自动识别（`-n/-u`） | `-n com.google.android.webview` / `-u 10161` 自动识别 `arch auto: 32-bit target detected (...)`；`%antidebug` hook 38；64 位 `-p` 不触发 |
+| maps 快照 + 匿名符号化 | `--getoff` 匿名段输出 `anon@0x...(<perms>) + 0x...`；实测 notfound=0、anon=233；`--maps-out` 写 start/close 两阶段快照（~7.8k 段）；无 `--getoff` 旧日志经 `--summary-maps` 也可解析 top LR/PC |
 
 ## 快速开始
 
@@ -95,10 +99,43 @@ python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
 
 # isolated service（等价 -n iso）
 ./stackplz --iso -s %antidebug --stack
+
+# v1.5.0：maps 快照（配合 --getoff / 离线 --summary 还原匿名/VMP 地址）
+./stackplz -p <pid> -s %antidebug --stack --getoff -j -o trace.log --maps-out trace.log.maps.json
+./stackplz --summary trace.log                 # 自动加载 trace.log.maps.json
+./stackplz --summary old.log --summary-maps old.maps.json --summary-top 30
 ```
 
-完整选项见 `./stackplz --help`（共 70 项）。
+完整选项见 `./stackplz --help`（共 73 项）。
 
+
+## v1.5.0 新增（待发布，2026-12-20）：单实例锁 / 32 位自动识别 / maps 快照
+
+### 单实例互斥 `--lock-file`
+
+两个 stackplz 实例同时挂 raw tracepoint 会分流事件（两边都表现为丢事件）。现在加载 BPF 前先对锁文件加独占 `flock`（默认 `/data/local/tmp/.stackplz.lock`；空字符串禁用）：
+
+- 第二实例约 1s 内退出（exit=1），错误包含锁路径和当前 holder 的 `pid/start/argv`，例如：
+  `Error: another stackplz instance is already running (lock=/data/local/tmp/.stackplz.lock; holder: pid=21465 ...)`
+- 进程退出（含 SIGKILL）内核自动释放锁，无需手动清理；锁文件内容仅用于诊断。
+
+### `-n` / `-u` 的 32 位自动识别
+
+v1.4.0 只有 `-p` 会读 `/proc/<pid>/exe` ELF class 切 aarch32 表；现在：
+
+- `-p`、已运行的 `-n` 包进程：按 ELF class 判断；
+- `-u`（及尚未运行的包）：扫描运行中进程的 uid（`-u 10161` 命中 32 位进程即切换）或回退 `dumpsys package <pkg>` 的 `primaryCpuAbi=armeabi*`；
+- 命中时日志打印 `arch auto: 32-bit target detected (<reason>) -> aarch32 syscall table`；
+- 32 位 isolated service（`--iso`，无法从包名/uid 推断）或混合 32/64 目标仍用 `--force-arch32` 手动指定（单个实例共用一张全局表）。
+
+### maps 快照 + 匿名/VMP 符号化
+
+- `--getoff` 的 maps 解析修复：支持无路径匿名段（5 字段）与含空格路径；匿名段输出 `anon@0x<start>(<perms>) + 0x<offset>`、`[anon:...]` 输出 `<label>(<perms>) + 0x<offset>`（offset 相对映射起点，便于按 dump 换算）；文件段仍 `lib.so + <file offset>`。
+- `NOTFOUND` 时（JIT/VMP 启动后新 mmap）以 300ms 节流刷新 `/proc/<pid>/maps` 重试，不再一缓存到底。
+- `--maps-out <path>` 在 `start N modules` 后写 `phase=start` 快照、SIGTERM 关闭时写 `phase=close` 快照（JSON：pid + 原始 maps 行，最多 64 个 pid）。
+- `--summary` 支持 `--summary-maps <path>`（缺省自动探测 `<log>.maps.json`）：当日志偏移为空或 `NOTFOUND`/`UNKNOWN` 时，用快照补出 `[maps: libc.so + 0x...]` / `[maps: anon@0x... + 0x...]`；已有 `--getoff` 偏移时不重复打印。
+
+实测（设备 8T，v1.5.0 `1c3db8f`）：zzbank `-p 29912 -s %antidebug --stack --getoff -j --maps-out ...` → enter=183、栈非空 183、NOTFOUND=0、anon=233；无 `--getoff` 的日志配快照后 top LR 全部解析（如 `0x78d7ad1524 [maps: anon@0x78d7ab0000(r-xp) + 0x21524]`）。
 
 ## v1.4.0 新功能详解（2026-12-20）
 
@@ -184,6 +221,7 @@ fallback(no-fp stack scan, 2 candidates):
 - **限制**：该内核不支持在 32 位进程上创建 uprobe
   （`perf_uprobe ... operation not supported`，64 位正常），因此 32 位 App 只能做
   syscall 级追踪，函数级 hook 不可用。
+- 32 位自动识别（v1.5.0）：`-p`/`-n`/`-u` 目标若为运行中的 32 位进程，或目标包 `primaryCpuAbi=armeabi*`，自动切 aarch32 表并在日志打印 `arch auto: ...`；`--iso` 32 位或混合目标用 `--force-arch32` 强制覆盖。
 - `-s` 名字必须用 aarch32 表名：`mmap`→`mmap2`、`newfstatat`→`fstatat64`。v1.4.0 起显式写 `mmap` 会干净报错（不再 panic），`%antidebug` 自动别名并仍挂 38 条。
 - `--force-arch32`：调试开关，在 64 位进程上强制走 32 位分支，用于验证
   ARM32 数据布局（例如 `il2cpp_string` 的 `+0xC`）。
@@ -246,7 +284,7 @@ BRK	达到命中上限 1，已自动关闭断点
 
 ## 选项一览
 
-共 70 项（`./stackplz --help` 查看完整列表），常用项：
+共 73 项（`./stackplz --help` 查看完整列表），常用项：
 
 | 选项 | 简写 | 默认 | 说明 |
 | :- | :- | :- | :- |
@@ -282,6 +320,9 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--stack-fallback` / `--stack-fallback-force` |  | `true`/`false` | 无 FP 栈回退 / 调试强制追加 |
 | `--getoff` |  | `false` | 计算 pc/lr 相对模块偏移（JSON 输出 `lr_off`/`pc_off`） |
 | `--iso` |  | `false` | 追踪 isolated service（等价 `-n iso`） |
+| `--lock-file` |  | `/data/local/tmp/.stackplz.lock` | 单实例 flock 锁路径（空字符串禁用） |
+| `--maps-out` |  | 空 | 启动/关闭写 `/proc/<pid>/maps` 快照 JSON（配合 `--summary-maps`） |
+| `--summary-maps` |  | 空 | 离线 summary 用的 maps 快照（缺省自动探测 `<log>.maps.json`） |
 
 参数过滤规则作用于参数名（`f0`、`f1`…）：`w:/sbin/su` 字符串前缀白名单、`b:` 字符串前缀黑名单、
 `eq:0x...` / `gt:0x...` / `lt:0x...` 数值比较（等于 / 大于 / 小于）。
@@ -331,6 +372,8 @@ CLI flag 与上游逐项对比无缺失（上游有的全部具备），并新�
 4. SIGTERM 关闭为有界排空：低负载不丢在途事件；高负载 2s 窗口外积压会丢弃并打印 `dropped N queued event(s) at shutdown`（可据此判断是否需要延长抓取或重跑）。
 5. `--jstack` 在第三方 App 上可能被 ROM（`OplusAppListInterceptManager`）拦截，
    用 `system_server` 可正常验证（v1.4.0 已复验 `boot.oat` ART 帧）。
+6. `--maps-out` 只抓 `start` 与 `close` 两个时点（最多 64 个 pid）；SIGKILL 无 close 快照（仅 start），目标启动后新映射的进程需正常 SIGTERM 或被 `--getoff` 的 300ms 刷新捕获；快照用于离线解析地址，不是完整内存审计。
+7. 32 位自动识别依赖目标当前正在运行或 `dumpsys package` 的 `primaryCpuAbi`；`--iso` 隔离进程不会自动探测，需 `--force-arch32`。
 
 ## Q & A
 
@@ -357,6 +400,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
+| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析 |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
