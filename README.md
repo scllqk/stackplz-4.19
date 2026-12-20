@@ -5,7 +5,7 @@
 （基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
 在 Android 14（API 34）上真机验证。
 
-- 当前 main：**v1.5.0 待发布**（新增单实例 flock、`-n/-u` 32 位自动识别、`--maps-out` 快照与匿名/VMP 符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`）
+- 当前 main：**v1.5.0 待发布**（单实例 flock、`-n/-u` 32 位自动识别、`--maps-out` 快照/匿名符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`、`--summary-export-config` 轻量导出、`--mem-stats` 内存诊断）
 - 最新发布：**v1.4.0**（2026-12-20）
 - 发布页：[Releases · v1.4.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.4.0)
   - 资产：`stackplz-mystic`（arm64 可执行，~9.6 MB）+ `SHA256SUMS`；`stackplz-mystic` SHA256 `c15f589fabeff305038290e674237c295de0aa997ce6d14b70127d218b344659`
@@ -38,6 +38,8 @@
 | 32 位自动识别（`-n/-u`） | `-n com.google.android.webview` / `-u 10161` 自动识别 `arch auto: 32-bit target detected (...)`；`%antidebug` hook 38；64 位 `-p` 不触发 |
 | maps 快照 + 匿名符号化 | `--getoff` 匿名段输出 `anon@0x...(<perms>) + 0x...`；实测 notfound=0、anon=233；`--maps-out` 写 start/close 两阶段快照（~7.8k 段）；无 `--getoff` 旧日志经 `--summary-maps` 也可解析 top LR/PC |
 | `--summary` 深化（v1.5.0） | `f1.log`（enter=183/exit=180）：frames/stacks、ret/errno、配对 latency（paired=179）、comm/pid/tid 分布全部输出；`--summary-json` 可解析；synthetic bad log：`bad_lines=2/skipped_lines=3`；文本日志（tx2.log，enter=78/exit=78）帧/栈/耗时/ret 均解析 |
+| 日志反推轻量导出（v1.5.0） | `f1.log --summary-export-config` → `-s read,rt_sigprocmask,newfstatat,...`（按 count 排序全量）+ 文件段 `--brk` 候选（`libc.so+0xf0edc:x` hits=20 等，带 `--brk-pid` 才可用）；`--summary-json` 同步输出 `export` 对象 |
+| `--mem-stats` + RSS 诊断（v1.5.0） | 60s soak（`--stack`）默认 RSS T60=148.9MB / memstats rss=134MB@60；`GODEBUG=madvdontneed=1` 同场景 RSS T60=101.1MB（Δ~48MB）；稳态 Go HeapAlloc 20–32MB、HeapIdle~114MB、HeapReleased~101–109MB，归因 Go 堆高水位/惰性回收而非 unwindstack 主导 |
 
 ## 快速开始
 
@@ -147,6 +149,23 @@ v1.4.0 只有 `-p` 会读 `/proc/<pid>/exe` ELF class 切 aarch32 表；现在�
 - **`--summary-json`**：输出纯 JSON（不混文本）：包含 `file/enter/exit/ts_min/ts_max/skipped_lines/bad_lines/markers/maps_snapshot/maps_segments/syscalls/lr/pc/paths/frames/stacks/rets/errnos/duration_paired/duration_pairs_no_ts/unpaired_enters/unpaired_exits/durations/by_pid/by_tid/by_comm/bucket_size_ms/buckets`；配 `--summary-diff` 时增加 `diff`（baseline/enter_delta/按 |delta| 的 syscalls/lr/pc 前 N）；`--summary-top` 作用于所有排行榜列表（JSON 同）。
 - **坏行计数**：`bad_lines` = 以 `{`/`[` 开头但解析失败的事件行；`skipped_lines` = 所有未被识别为非空行（含加载日志等包装行和坏行）；`markers` = 标记行数。文本日志的 `ret` 直接来自 `ret=` 字段；耗时/时间桶依赖 `--showtime` 的 ts。
 - 实测（设备 8T，`8ec1201`）：`f1.log` enter=183/exit=180 → paired=179、read 119 条 avg=18,615ns/p95=127,188ns、ret top `read 1`、ENOENT 4；`tx2.log` 文本 enter=78/exit=78、read avg=90,533ns、frames/stacks/分组全有；`--summary-bucket 20` 文本 12+ 桶、`--summary-bucket 10 --summary-json` buckets 4 且 Σenter=183/Σexit=180；synthetic bad log：`enter=1 exit=1 skipped_lines=3 bad_lines=2 markers=1 ret=-2 (ENOENT) duration=500ns`。
+
+### 日志反推配置：`--summary-export-config`（轻量建议，不生成完整 `-c`）
+
+日志只能可靠反推「用了哪些 syscall」与「哪些文件段地址是热点」，无法反推 `-c` 里的参数类型/buffer 长度/过滤语义，因此只做建议导出：
+- **`-s` 清单**：观察到的 syscall 名（排除 `?`），按 count 降序，完整不截断；输出可直接 `-s read,rt_sigprocmask,newfstatat,...`。
+- **`--brk` 候选**：从 `LR`/`PC` 的文件段偏移（优先日志 `lr_off/pc_off`，缺失时用 `--summary-maps` 快照解析）生成 `lib+0xoff:x`，聚合 LR/PC 命中数，`--summary-top` 截断；匿名段/未知/`NOTFOUND` 自动跳过；注意 `--brk` 单次只接受一个表达式且要 `--brk-pid`。文本日志无 `--getoff` 且无 maps 快照时为空。
+- **JSON**：`--summary-json --summary-export-config` 在报告里增加 `export: {note, syscalls[], s_args, brk_candidates[{expr,count,source}]}`。
+- 实测（`851d187`）：`f1.log` → `-s read,rt_sigprocmask,newfstatat,close,openat,...`（17 种）；brk top `libc.so+0xf0edc:x` hits=20 source=pc、`libc.so+0xacf9c:x` hits=15 source=lr、`libc.so+0xf021c:x` hits=10；`tx2.log` 文本 → `libc.so+0xf021c:x` (78, pc) / `libutils.so+0x189b8:x` (78, lr)；synthetic `badtest.log` JSON `export`：`s_args=openat`、`brk_candidates=[libc.so+0x10:x count=2 source=lr+pc]`。
+
+### `--mem-stats`：Go/native 内存诊断
+
+- `--mem-stats <duration>`（默认 0 关，如 `5s`）：每间隔往 **stderr** 打一行 `memstats t=..s pid=.. rss_kb=.. pss_kb=.. anon_kb=.. priv_clean_kb=.. priv_dirty_kb=.. shared_clean_kb=.. shared_dirty_kb=.. lazyfree_kb=.. pss_anon_kb=.. pss_file_kb=.. swap_kb=.. heap_alloc_kb=.. heap_sys_kb=.. heap_idle_kb=.. heap_inuse_kb=.. heap_released_kb=.. stack_sys_kb=.. go_sys_kb=.. heap_objects=.. num_gc=..`（rss/smaps 来自 `/proc/self/smaps_rollup`，缺失字段显示 0；无 smaps 回退 `/proc/self/statm`）。
+- 60s `--stack` soak 诊断（设备 8T，`-u 10075 -s %antidebug --stack --getoff -j`）：
+  - 默认：RSS T0/T15/T30/T45/T60 = 35.1/87.9/123.2/133.3/148.9 MB；memstats t10 heap_alloc=67.6MB→t35 峰值 128.0MB（HeapInuse 131.2MB，num_gc=10，GC 滞后）→t40 GC 后 heap_alloc 23.9MB、HeapIdle 114.8MB、HeapReleased 8.1MB；t45 HeapReleased 109.6MB 但 RSS 仍升（惰性释放页未归还 RSS），t60/t75 heap_alloc 24.4/25.0MB、HeapSys 142.7MB、HeapIdle 114.9/113.2MB、HeapReleased 105.4/100.4MB、RSS 134.1/146.0MB。
+  - `GODEBUG=madvdontneed=1`：RSS T0/T15/T30/T45/T60 = 46.4/61.0/80.6/96.7/101.1 MB（t60 RSS 97.8MB，t70 102.1MB），比默认低 ~44–48MB；稳态仍增长（Go live heap ~20–32MB + 其它 ~50MB 常驻）。
+  - 结论：`--stack` RSS 高水位主要是 **Go 堆峰值与惰性回收页**（以及 --stack 的分配 churn），不是 unwindstack/bionic 原生泄漏主导；暂不改 unwinddaemon。可用 `GODEBUG=madvdontneed=1` 作为低成本运行缓解（或后续在构建/运行时默认化 + 降低 GOGC/队列峰值的调优）；`--mem-stats` 开启本身只加一行 stderr，不影响离线 `--summary`。
+- `pss_anon_kb/pss_file_kb` 在该 4.19 设备 `smaps_rollup` 无此字段时恒 0；`lazyfree_kb` 实测 t20–40 ≈ 8.5–9.1MB。
 
 ## v1.4.0 新功能详解（2026-12-20）
 
@@ -295,7 +314,7 @@ BRK	达到命中上限 1，已自动关闭断点
 
 ## 选项一览
 
-共 75 项（`./stackplz --help` 查看完整列表），常用项：
+共 77 项（`./stackplz --help` 查看完整列表），常用项：
 
 | 选项 | 简写 | 默认 | 说明 |
 | :- | :- | :- | :- |
@@ -336,6 +355,8 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--summary-maps` |  | 空 | 离线 summary 用的 maps 快照（缺省自动探测 `<log>.maps.json`） |
 | `--summary-json` |  | `false` | 离线 summary 以纯 JSON 输出（frames/ret/耗时/分组/时间桶） |
 | `--summary-bucket` |  | `0` | 离线 summary 时间桶大小（ms；0=关闭） |
+| `--summary-export-config` |  | `false` | 离线 summary 输出轻量配置建议（`-s` 清单 + `--brk` 候选；不生成完整 `-c`） |
+| `--mem-stats` |  | `0` | 每隔该时长向 stderr 打 Go heap + `/proc/self/smaps_rollup` 诊断行（如 `5s`；0=关） |
 
 参数过滤规则作用于参数名（`f0`、`f1`…）：`w:/sbin/su` 字符串前缀白名单、`b:` 字符串前缀黑名单、
 `eq:0x...` / `gt:0x...` / `lt:0x...` 数值比较（等于 / 大于 / 小于）。
@@ -381,13 +402,14 @@ CLI flag 与上游逐项对比无缺失（上游有的全部具备），并新�
 
 1. 32 位进程 uprobe 内核不支持（只能 syscall 级追踪）；32 位 `-s` 名字用 aarch32 表名（`mmap2`/`fstatat64`，`%antidebug` 自动别名）。
 2. armv7（32 位内核）需要另一套静态偏移表，本仓库不提供。
-3. `--stack` 高负载（长期 + 大量无 FP 解栈）RSS 有原生 unwindstack/bionic 分配高水位（实测 60s ~145 MB，增速递减）；长跑建议收窄 `-s`，不要无脑开 `--stack`。
+3. `--stack` 高负载长跑 RSS 高水位（60s ~145–149 MB，增速递减）；`--mem-stats` 诊断归因为 Go 堆峰值/惰性回收页为主（稳态 HeapAlloc 20–32MB、HeapReleased ~105MB；`GODEBUG=madvdontneed=1` 可将 60s RSS 降到 ~98–101MB），unwindstack/bionic 原生分配不是主导。长跑仍建议收窄 `-s`、控制窗口；暂不改 unwinddaemon。
 4. SIGTERM 关闭为有界排空：低负载不丢在途事件；高负载 2s 窗口外积压会丢弃并打印 `dropped N queued event(s) at shutdown`（可据此判断是否需要延长抓取或重跑）。
 5. `--jstack` 在第三方 App 上可能被 ROM（`OplusAppListInterceptManager`）拦截，
    用 `system_server` 可正常验证（v1.4.0 已复验 `boot.oat` ART 帧）。
 6. `--maps-out` 只抓 `start` 与 `close` 两个时点（最多 64 个 pid）；SIGKILL 无 close 快照（仅 start），目标启动后新映射的进程需正常 SIGTERM 或被 `--getoff` 的 300ms 刷新捕获；快照用于离线解析地址，不是完整内存审计。
 7. 32 位自动识别依赖目标当前正在运行或 `dumpsys package` 的 `primaryCpuAbi`；`--iso` 隔离进程不会自动探测，需 `--force-arch32`。
 8. `--summary` 耗时/时间桶统计依赖 `ts`（文本日志需 `--showtime`）；文本日志不支持 `event_id` 级配对以外的回退，未配对按 `unpaired_*` 返回；JSON 日志信息最全（含 Stack_str/ret）。`--summary-json` 的排行榜受 `--summary-top` 限制。
+9. `--summary-export-config` 只输出 `-s` 清单与 `--brk` 候选（不生成完整 `-c`，避免误导）；`--brk` 单次仅一个表达式且需要 `--brk-pid`；无 `lr_off/pc_off` 且无 maps 快照时 brk 候选为空。`--mem-stats` 仅在真实追踪模式生效（`--summary` 离线模式不启动），输出在 stderr。
 
 ## Q & A
 
@@ -414,7 +436,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
-| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket` |
+| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主） |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
