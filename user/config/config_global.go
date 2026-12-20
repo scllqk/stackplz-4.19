@@ -90,6 +90,12 @@ type GlobalConfig struct {
 	ExternalBTF string
 	SysCall     string
 	NoSysCall   string
+	// 离线日志汇总（--summary），不加载任何 BPF 模块
+	SummaryFile string
+	SummaryDiff string
+	SummaryTop  int
+	// ReadyFile 在 "start N modules" 之后写就绪 JSON（--ready-file）
+	ReadyFile   string
 	ConfigFiles []string
 }
 

@@ -553,6 +553,17 @@ func (this *SyscallConfig) Parse_SysWhitelist(gconfig *GlobalConfig) {
 			syscall_items = append(syscall_items, []string{"wait4", "waitid"}...)
 			syscall_items = append(syscall_items, []string{"exit", "exit_group", "rt_sigqueueinfo"}...)
 			syscall_items = append(syscall_items, []string{"pidfd_send_signal", "pidfd_open", "pidfd_getfd"}...)
+		case "%antidebug":
+			// 反调试/反注入检测常用 syscall 合集（实测 hfbank 7.0.0 / zzbank 4.6.2.3 需要的）
+			syscall_items = append(syscall_items, []string{"openat", "openat2", "faccessat", "faccessat2", "readlinkat", "newfstatat", "close"}...)
+			syscall_items = append(syscall_items, []string{"read", "pread64"}...)
+			syscall_items = append(syscall_items, []string{"gettid", "getpid", "getppid", "prctl"}...)
+			syscall_items = append(syscall_items, []string{"kill", "tkill", "tgkill", "exit", "exit_group"}...)
+			syscall_items = append(syscall_items, []string{"rt_sigaction", "rt_sigprocmask", "sigaltstack"}...)
+			syscall_items = append(syscall_items, []string{"clone", "clone3", "execve", "execveat", "wait4", "waitid"}...)
+			syscall_items = append(syscall_items, []string{"memfd_create", "mmap", "munmap", "mprotect", "ftruncate"}...)
+			syscall_items = append(syscall_items, []string{"getsockopt", "socket", "connect"}...)
+			syscall_items = append(syscall_items, []string{"ptrace", "process_vm_readv", "process_vm_writev"}...)
 		case "%net":
 			syscall_items = append(syscall_items, []string{"socket", "socketpair"}...)
 			syscall_items = append(syscall_items, []string{"bind", "listen", "accept", "connect"}...)

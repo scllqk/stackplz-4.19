@@ -90,6 +90,11 @@ func (this *SyscallEvent) MarshalJSON() ([]byte, error) {
     type ContextAlias config.ContextFields
     type SyscallAlias config.SyscallFields
     if this.EventId == SYSCALL_ENTER {
+        lr_off, pc_off := "", ""
+        if this.mconf.GetOff {
+            lr_off = this.GetOffset(this.LR)
+            pc_off = this.GetOffset(this.PC)
+        }
         return json.Marshal(&struct {
             Event string `json:"event"`
             Comm  string `json:"comm"`
@@ -97,6 +102,8 @@ func (this *SyscallEvent) MarshalJSON() ([]byte, error) {
             LR string `json:"lr"`
             SP string `json:"sp"`
             PC string `json:"pc"`
+            LR_off string `json:"lr_off,omitempty"`
+            PC_off string `json:"pc_off,omitempty"`
             *SyscallAlias
             Stack_str string `json:"stack_str"`
         }{
@@ -106,6 +113,8 @@ func (this *SyscallEvent) MarshalJSON() ([]byte, error) {
             LR:           fmt.Sprintf("0x%x", this.LR),
             SP:           fmt.Sprintf("0x%x", this.SP),
             PC:           fmt.Sprintf("0x%x", this.PC),
+            LR_off:       lr_off,
+            PC_off:       pc_off,
             SyscallAlias: (*SyscallAlias)(&this.SyscallFields),
             Stack_str:    this.Stack_str,
         })

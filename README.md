@@ -76,6 +76,47 @@ python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
 
 完整选项见 `./stackplz --help`（共 59 项）。
 
+
+## 新增（v1.3.0，2026-12-20）：离线汇总 / 就绪文件 / 断点表达式
+
+### `--summary`：日志聚合（不加载 BPF，主机或设备都能跑）
+
+```bash
+# 推荐先用 -j 保存 JSON 日志
+./stackplz ... -j -o t.log
+./stackplz --summary t.log                                  # 默认 top 15
+./stackplz --summary t.log --summary-top 30
+./stackplz --summary t.log --summary-diff baseline.log      # B - A 增量（syscall / lr）
+```
+- 输出：总 enter/exit、时间窗、syscall 计数、top LR/PC（有 `--getoff` 时带偏移列）、top 路径参数（pathname/filename/path）。
+- 也兼容文本日志（`[ts|pid|tid|comm] name(...) LR:0x.. PC:0x..`；带 `--showtime` 才有时间窗）。
+- 不加载任何模块，不需要 root / 目标进程。
+- `--getoff` 在 JSON 日志里也会输出 `lr_off` / `pc_off` 字段。
+
+### `--ready-file <path>`
+
+在 `start N modules` 之后原子写 `{"ready":true,"ts":...,"modules":N,"pid":...}`（tmp + rename）。
+脚本可以轮询这个文件出现再 spawn 目标，替代读日志等 `start 1 modules`（实测 13~273s）。
+
+### `%antidebug` syscall 预设
+
+`-s %antidebug` = 反调试/反注入检测常用 syscall 合集：
+`openat/openat2/faccessat/faccessat2/readlinkat/newfstatat/close/read/pread64/gettid/getpid/getppid/prctl/`
+`kill/tkill/tgkill/exit/exit_group/rt_sigaction/rt_sigprocmask/sigaltstack/`
+`clone/clone3/execve/execveat/wait4/waitid/memfd_create/mmap/munmap/mprotect/ftruncate/`
+`getsockopt/socket/connect/ptrace/process_vm_readv/process_vm_writev`
+可与其它类别组合：`-s %antidebug,%net`。
+
+### `--brk <lib>+0x<off>[:type]` 表达式
+
+```bash
+# 运行时地址 = 该 pid /proc/<pid>/maps 里 lib 的最低映射起点 + off（off 是 so 的 vaddr 偏移，等同 IDA vaddr）
+./stackplz --brk-pid <pid> --brk 'libexec.so+0xc4190:w' --brk-len 4   # 写监视点
+./stackplz --brk-pid <pid> --brk 'libexec.so+0x60384:x' --stack
+```
+等价于 `--brk-lib libexec.so --brk 0xc4190:w`，但自动解析 base，支持 basename。
+
+
 ## 32 位进程
 
 64 位内核上的 ARM32 应用走 compat 路径，调用号与 arm64 不同（`write=4`、`openat=322`）。
@@ -199,6 +240,7 @@ BRK	达到命中上限 1，已自动关闭断点
 - RPC 断点注册改异步，并继承 `--brk-limit`（避免热点断点拖死设备）
 - 4.19 适配：自写静态偏移布局、raw_tracepoint 取调用号、`bpf_probe_read_user/_kernel`
   按地址空间选择、`bpf_send_signal*` 可用（`--kill/--tkill` 生效）
+- v1.3.0：`--summary` / `--summary-diff` 离线聚合、`--ready-file` 就绪文件、`-s %antidebug` 预设、`--brk <lib>+0x<off>` 表达式、`--getoff` 同步到 JSON（`lr_off`/`pc_off`）
 
 CLI flag 与上游逐项对比无缺失（本仓库 52 项 / 上游 41 项，上游有的全部具备）。
 

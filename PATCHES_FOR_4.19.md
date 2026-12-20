@@ -35,8 +35,9 @@ GOARCH=arm64 GOOS=android CGO_ENABLED=1 CC=aarch64-linux-android29-clang \
    4.19 是 4.14 风格 pid 链接，没有 `pids[]` 数组）。
 4. `context.h` 用 `bpf_get_current_task()` 取 task（不要用
    pid_tgid 强转，那是错的）。
-5. `bpf_send_signal[_thread]` 保持注释——4.19 内核没有这个 helper，
-   `--kill/--signal` 功能在此内核上不可用（内核限制，非阉割）。
+5. `bpf_send_signal[_thread]`：旧结论“4.19 无此 helper”已过时——实测该内核
+   `bpf_trace.c` 已注册（见 docs/KERNEL_CAPABILITIES.md A 节），源码当前启用，
+   `--kill/--tkill` 生效（README 同口径）。
 6. `utils.h`：`read_args` 循环改常量界 `#pragma unroll 32`；8 个胖
    case 拆成 `__noinline` 子函数（`op_read_reg` 等），`buffer.h` 的
    save 系列同样 `__noinline`——4.19 验证器：单函数 4096 条，无变量界

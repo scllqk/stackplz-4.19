@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/exp/slices"
@@ -117,6 +119,14 @@ var rootCmd = &cobra.Command{
 // PersistentPostRun
 
 func persistentPreRunEFunc(command *cobra.Command, args []string) error {
+	// --summary 是离线日志汇总模式：不需要 root / BPF，不加载任何模块
+	if gconfig.SummaryFile != "" {
+		if err := runSummaryCmd(gconfig.SummaryFile, gconfig.SummaryDiff, gconfig.SummaryTop); err != nil {
+			fmt.Fprintf(os.Stderr, "summary: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	// 在执行子命令的时候 上级命令的 PersistentPreRun/PersistentPreRunE 会先执行
 
 	var err error
@@ -397,6 +407,33 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 		brk_base = lib_info.BaseAddr
 	}
 
+	// --brk 支持 <lib>+0x<off>[:type] 表达式（pid 取 --brk-pid；off 为 so 的 vaddr 偏移）：
+	// 例：--brk-pid 1234 --brk libexec.so+0xc4190:w  （= maps 里该 so 最低映射 base + off）
+	if gconfig.BrkAddr != "" && !strings.HasPrefix(gconfig.BrkAddr, "0x") && strings.Contains(gconfig.BrkAddr, "+") {
+		spec := gconfig.BrkAddr
+		typ := ""
+		if i := strings.LastIndex(spec, ":"); i > strings.LastIndex(spec, "+") {
+			typ = spec[i:]
+			spec = spec[:i]
+		}
+		if plus := strings.LastIndex(spec, "+"); plus > 0 {
+			lib := spec[:plus]
+			off, perr := strconv.ParseUint(strings.TrimPrefix(spec[plus+1:], "0x"), 16, 64)
+			if perr != nil {
+				return fmt.Errorf("parse --brk offset %q failed: %v", spec[plus+1:], perr)
+			}
+			if gconfig.BrkPid <= 0 {
+				return errors.New("must set --brk-pid when --brk uses <lib>+0x<off>")
+			}
+			lib_base, lerr := resolveLibBase(uint32(gconfig.BrkPid), lib)
+			if lerr != nil {
+				return fmt.Errorf("resolve --brk %s in pid %d failed: %v", lib, gconfig.BrkPid, lerr)
+			}
+			gconfig.BrkAddr = fmt.Sprintf("0x%x%s", lib_base+off, typ)
+			Logger.Printf("brk: %s+0x%x -> 0x%x%s", lib, off, lib_base+off, typ)
+		}
+	}
+
 	if gconfig.BrkAddr != "" && strings.HasPrefix(gconfig.BrkAddr, "0x") {
 		if gconfig.BrkLen <= 0 || gconfig.BrkLen > 8 {
 			return errors.New(fmt.Sprintf("BrkLen %d invaild, support [1, 8]", gconfig.BrkLen))
@@ -555,6 +592,9 @@ func runFunc(command *cobra.Command, args []string) {
 	}
 	if runMods > 0 {
 		Logger.Printf("start %d modules", runMods)
+		if gconfig.ReadyFile != "" {
+			writeReadyFile(gconfig.ReadyFile, runMods)
+		}
 		go func() {
 			scanner := bufio.NewScanner(os.Stdin)
 			for {
@@ -828,6 +868,11 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&gconfig.NoSysCall, "no-syscall", "", "syscall black list, max 20")
 	// config hook
 	rootCmd.PersistentFlags().StringArrayVarP(&gconfig.ConfigFiles, "config", "c", []string{}, "hook config file")
+	// 离线汇总 / 就绪文件（不加载 BPF）
+	rootCmd.PersistentFlags().StringVar(&gconfig.SummaryFile, "summary", "", "offline: summarize a -j json (or text) log and exit")
+	rootCmd.PersistentFlags().StringVar(&gconfig.SummaryDiff, "summary-diff", "", "offline: compare the summary with a second log")
+	rootCmd.PersistentFlags().IntVar(&gconfig.SummaryTop, "summary-top", 15, "offline: top N entries in summary output")
+	rootCmd.PersistentFlags().StringVar(&gconfig.ReadyFile, "ready-file", "", "write a JSON readiness file after modules started")
 }
 
 // FindPidsByUid 扫描 /proc/<pid>/status 找出属于指定 uid 的所有进程。
@@ -907,4 +952,63 @@ func pickLibForSdk(exec_path string, logger *log.Logger) {
 		return
 	}
 	logger.Printf("sdk-int=%d: 已切换到 libstackplz10.so（恢复用 --restore-libs）", gconfig.SdkInt)
+}
+
+
+// writeReadyFile 在 "start N modules" 之后写就绪文件（原子替换），供外部轮询。
+func writeReadyFile(path string, modules int) {
+	data, _ := json.Marshal(map[string]any{
+		"ready":   true,
+		"ts":      time.Now().UnixNano(),
+		"modules": modules,
+		"pid":     os.Getpid(),
+	})
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		Logger.Printf("ready file write failed: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		Logger.Printf("ready file rename failed: %v", err)
+		return
+	}
+	Logger.Printf("ready file: %s", path)
+}
+
+// resolveLibBase 返回 pid 的 maps 中该 so 的最低映射起点（=模块加载基址）。
+// lib 可为全路径或 basename。
+func resolveLibBase(pid uint32, lib string) (uint64, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
+	if err != nil {
+		return 0, err
+	}
+	var best uint64
+	found := false
+	base := filepath.Base(lib)
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			continue
+		}
+		path := fields[5]
+		if path != lib && filepath.Base(path) != base {
+			continue
+		}
+		parts := strings.SplitN(fields[0], "-", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		start, perr := strconv.ParseUint(parts[0], 16, 64)
+		if perr != nil {
+			continue
+		}
+		if !found || start < best {
+			best = start
+			found = true
+		}
+	}
+	if !found {
+		return 0, fmt.Errorf("lib %q not found in /proc/%d/maps", lib, pid)
+	}
+	return best, nil
 }
