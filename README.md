@@ -22,7 +22,7 @@
 | 32 位（compat）进程 syscall 追踪 | 真实 32 位 Unity App：12,877 条 `openat/write`，`SP/LR/PC` 均为合法 32 位地址 |
 | uprobe 函数 hook | libc `open[str,int]`、`write` 等；真实 Unity 游戏 `il2cpp_string_chars` 4,708 次命中 |
 | IL2CPP 字符串解码 | 解出 `Submit` / `Cancel`；`string16` 解出 `Hi!` |
-| 原生栈 / Java 栈 | 237 帧原生栈；`system_server` 上 `libart` / `boot.oat` 帧正常（`--jstack`） |
+| 原生栈 / Java 栈 | 237 帧原生栈；v1.5.0 冻结流程修复后，`--jstack` 在 zzbank 24 条栈中 8 条命中 `boot.oat`/`libart`，Files App 151 条中 36 条命中、4 条带 `.jar` Java 方法帧 |
 | 硬件断点 `--brk` | 命中 3 次、24 帧栈；达到 `--brk-limit` 自动关闭 |
 | 离线回放 | `--dump` 落盘后 `--parse` 回放 19,649 条事件 |
 | 寄存器输出 | `--regs` 输出完整寄存器 JSON（7,113 行） |
@@ -253,7 +253,7 @@ fallback(no-fp stack scan, 2 candidates):
 - **截断 `--stack` 记录不再 panic**：遇到 EOF 时日志 `UnwindStack ParseContext failed, err:EOF ... skip stack` 并跳过该条栈/寄存器解析（30s 高负载 soak panic=0）。
 - **32 位未知 syscall 名干净报错**：`-p <32位pid> -s mmap` → `Error: unknown syscall name "mmap" for aarch32 (use ARM32 syscall name, e.g. mmap -> mmap2) table`（1s 退出，exit=1，无 panic）。`%antidebug` 在 aarch32 自动别名 `mmap→mmap2`、`newfstatat→fstatat64`（预设缺失项跳过；只有显式写错才报错）。
 - **`--stack` 内存修复**：`libstackplz.so` 的 `StackPlz`/`StackPlzV2` 每次解栈 `malloc` 返回字符串，Go 侧 `C.GoString` 拷贝后未释放；`C.CString(LibPath)`/`C.CString(map_buffer)` 也逐次泄漏。已新增 `stackplz_free` 释放返回串与 C 缓冲，并在解栈后释放 `UnwindBuffer.Data` 与 `rec.RawSample`/`buf`。实测 60s `--stack` RSS 43→104→126→136→145 MB（增速递减；残余为 libunwindstack/bionic 原生分配高水位）；无 `--stack` 对照 33→50 MB 且 9,569 事件保持 50 MB。
-- **`--jstack` Java/ART 帧验证**：`system_server` 上 `-s openat --stack --jstack` 10 条事件，命中 `boot.oat (art_jni_trampoline+116)`，exit=0。第三方 App 仍可能被 ROM 拦截（见已知边界）。
+- **`--jstack` Java/ART 帧验证（v1.4.0 历史样本）**：`system_server` 上 `-s openat --stack --jstack` 10 条事件，命中 `boot.oat (art_jni_trampoline+116)`，exit=0。当时 syscall 路径尚未恢复 BPF SIGSTOP，三方 App 的 native-only 结果不能判定为 ROM 拦截；v1.5.0 已按上游补冻结流程并复测三方 App（见 v1.5.0 章节）。
 
 
 ## 32 位进程
@@ -326,6 +326,32 @@ BRK	达到命中上限 1，已自动关闭断点
 
 内核函数触发频率极高，务必配合 `--brk-limit`，优先选冷门 syscall 试点。
 
+### v1.5.0：`--jstack` 冻结流程对齐上游
+
+上游 `SeeFlowerX/stackplz` 的 `--jstack` 走 `StackPlzV2`：远程读目标进程内存，用 `AndroidUnwinder` + `JitDebug`/`DexFiles` 符号化 ART/JIT/DEX 帧；它要求 `--kill SIGSTOP` 把目标冻结后再解栈，否则寄存器/栈/ART 元数据已变化，容易得到没有 ART 帧的假栈。本 fork 之前 `src/syscall.c` 漏了 BPF 信号发送、`JavaStack` 字段未消费，所以没有冻结的那次三方 App 结果不能归因于 ROM。v1.5.0 补回：
+
+- `src/syscall.c` 在 syscall enter 事件提交后调用 `bpf_send_signal`/`bpf_send_signal_thread`；
+- `--jstack` 未显式给 `--kill`/`--tkill` 时自动设 `--kill SIGSTOP --auto`（日志 `jstack: no --kill/--tkill given, auto --kill SIGSTOP --auto per event`）；显式 `--kill SIGSTOP` 不带 `--auto` 则保留上游按 `c` 手动恢复；
+- 用户态在 `StackPlzV2` 前轮询 `/proc/<pid>/stat`（或 task/tid）确认进入 `T`/`t` 停止态（上限 50ms），解析完成/出错都发 SIGCONT；只有事件起点（syscall/uprobe enter）等待与自动恢复，避免 exit 事件误恢复打断其他 worker 的冻结窗口。
+
+```bash
+# 默认自动冻结（等价于 --jstack --kill SIGSTOP --auto）
+./stackplz.new -p <pid> -s openat --jstack -j --getoff --ready-file /data/local/tmp/j.ready > trace.log 2> trace.err
+# 手动冻结：命中后按 c 回车恢复
+./stackplz.new -p <pid> -s openat --jstack --kill SIGSTOP --debug -j
+```
+
+真机验证（final `b8a8ba5222af163ccd1f8aa407cde7332ce7cbe7b2aa950e533ea1cd581b7669`，OnePlus 8T / 4.19.325）：
+
+| 目标 | 结果 |
+|---|---|
+| zzbank `com.zzbank.pibp`（第三方） | `-s openat --jstack --debug -j --getoff`：enter=24，`wait stopped`=21，24 条栈中 8 条含 `boot.oat`/`libart`/`art_jni_trampoline`；样例 `libcore.io.BlockGuardOs.open` → `android.app.SharedPreferencesImpl` |
+| `com.android.settings` | enter=1，等待停止 1 次、超时 0；栈含 `boot.oat (libcore.io.BlockGuardOs.open+1768)` / `android.app.ActivityThread$AndroidOs.open` |
+| Files by Google（第三方） | enter=151，栈 151 条；36 条含 ART 帧、4 条含 `.jar` Java 方法帧（如 `oplus-framework.jar (android.app.OplusAppHeapManager.getMemInfoAvailKB+22)`） |
+| libstackplz stderr | 三次运行 `trace.err` 均为 0 字节，无 `Failed to initialize DEX file support`；目标进程结束后均为 `S` 态，无残留 SIGSTOP |
+
+边界：VMP/native-only 调用路径仍可能只有 `<anonymous>`/native 帧，那是栈形态，不是 ROM 拦截证据；本工具给的是 native 栈 + ART/JIT/Dex 符号，不是完整 `at com.xxx.Method(...)` managed Java 栈。
+
 ## 选项一览
 
 共 77 项（`./stackplz --help` 查看完整列表），常用项：
@@ -340,10 +366,10 @@ BRK	达到命中上限 1，已自动关闭断点
 | `--no-uid` / `--no-pid` / `--no-tid` |  | 空 | 黑名单 |
 | `--tname` / `--no-tname` |  | 空 | 线程名白/黑名单 |
 | `--filter` | `-f` | 空 | 参数过滤规则（`w:`/`b:`/`eq:`/`gt:`/`lt:`） |
-| `--kill` / `--tkill` |  | 空 | uprobe 命中时给进程/线程发信号（值用信号名，如 `SIGSTOP`） |
-| `--auto` |  | `false` | `--kill SIGSTOP` 后自动恢复 |
+| `--kill` / `--tkill` |  | 空 | syscall/uprobe 命中时给进程/线程发信号（值用信号名，如 `SIGSTOP`） |
+| `--auto` |  | `false` | 配合 `--kill SIGSTOP`：仅在触发信号的 syscall/uprobe enter 事件解析后自动 SIGCONT |
 | `--stack` |  | `false` | 解析原生栈 |
-| `--jstack` |  | `false` | 解析 Java 栈（ART 帧，需 StackPlzV2 库） |
+| `--jstack` |  | `false` | `StackPlzV2` 远程解栈；未指定 `--kill`/`--tkill` 时默认 `--kill SIGSTOP --auto`，先冻结目标再解栈 |
 | `--regs` |  | `false` | 输出寄存器 |
 | `--dump` / `--parse` |  | 空 | 保存 / 回放 perf 原始记录 |
 | `--dumphex` / `--color` |  | `false` | buffer 十六进制显示 / 日志着色 |
@@ -418,8 +444,7 @@ CLI flag 与上游逐项对比无缺失（上游有的全部具备），并新�
 2. armv7（32 位内核）需要另一套静态偏移表，本仓库不提供。
 3. `--stack` 高负载长跑 RSS 高水位（60s ~145–149 MB，增速递减）；`--mem-stats` 诊断归因为 Go 堆峰值/惰性回收页为主（稳态 HeapAlloc 20–32MB、HeapReleased ~105MB；`GODEBUG=madvdontneed=1` 可将 60s RSS 降到 ~98–101MB），unwindstack/bionic 原生分配不是主导。长跑仍建议收窄 `-s`、控制窗口；暂不改 unwinddaemon。
 4. SIGTERM 关闭为有界排空：低负载不丢在途事件；高负载 2s 窗口外积压会丢弃并打印 `dropped N queued event(s) at shutdown`（可据此判断是否需要延长抓取或重跑）。
-5. `--jstack` 在第三方 App 上可能被 ROM（`OplusAppListInterceptManager`）拦截，
-   用 `system_server` 可正常验证（v1.4.0 已复验 `boot.oat` ART 帧）。
+5. `--jstack` 默认 `--kill SIGSTOP --auto`：BPF 在 syscall/uprobe enter 冻结目标，用户态等目标进入停止态后再远程解栈，解析完（含错误路径）发 SIGCONT；显式 `--kill SIGSTOP`（不带 `--auto`）保留上游按 `c` 手动恢复。冻结后第三方 App 也能出 `boot.oat`/`libart`/JIT/DEX 帧；VMP/native-only 调用路径仍可能只有 native/匿名帧，不能据此判定 ROM 拦截。注意它仍是 native 栈 + ART/JIT/Dex 符号化，不是完整 `at com.xxx(...)` Java 方法栈（那需要 ART managed unwind / LSPosed/Frida）。
 6. `--maps-out` 只抓 `start` 与 `close` 两个时点（最多 64 个 pid）；SIGKILL 无 close 快照（仅 start），目标启动后新映射的进程需正常 SIGTERM 或被 `--getoff` 的 300ms 刷新捕获；快照用于离线解析地址，不是完整内存审计。
 7. 32 位自动识别依赖目标当前正在运行或 `dumpsys package` 的 `primaryCpuAbi`；`--iso`/isolated uid 已自动扫描运行中 isolated 进程 ELF class，但同一轮同时存在 32/64 位 isolated 进程时会明确报错，需用 `--force-arch32` 或 `-u/-p` 收窄（单实例只能一套 syscall 表/寄存器布局）。
 8. `--summary` 耗时/时间桶统计依赖 `ts`（文本日志需 `--showtime`）；文本日志不支持 `event_id` 级配对以外的回退，未配对按 `unpaired_*` 返回；JSON 日志信息最全（含 Stack_str/ret）。`--summary-json` 的排行榜受 `--summary-top` 限制。
@@ -450,7 +475,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
-| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址；修复 `-s all` 被 `Enable=false` 禁用；`--iso`/isolated uid 32 位自动切表（混合报错）+ `--force-arch32` 日志 |
+| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址；修复 `-s all` 被 `Enable=false` 禁用；`--iso`/isolated uid 32 位自动切表（混合报错）+ `--force-arch32` 日志；`--jstack` 对齐上游：恢复 syscall BPF SIGSTOP、自动冻结/恢复、等待停止态后远程解栈 |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
