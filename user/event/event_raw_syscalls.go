@@ -43,7 +43,11 @@ func (this *SyscallEvent) ParseContext() (err error) {
     // BPF 只在 syscall enter 侧发 SIGSTOP，exit 侧不重复发信号也不应提前
     // SIGCONT（避免与其他线程 worker 的冻结/解栈竞争）。
     if this.mconf.AutoResume && this.EventId == SYSCALL_ENTER {
-        defer LetItResume(this.Pid)
+        if this.mconf.JavaStack && (this.mconf.KillSignal == uint32(syscall.SIGSTOP) || this.mconf.TKillSignal == uint32(syscall.SIGSTOP)) {
+            defer scheduleJstackResume(this.Pid, this.logger, this.mconf.Debug)
+        } else {
+            defer LetItResume(this.Pid)
+        }
     }
     this.ReadArg(&this.NR)
 

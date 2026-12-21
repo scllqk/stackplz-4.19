@@ -44,7 +44,11 @@ func (this *UprobeEvent) ParseContext() (err error) {
     }
     // 先注册恢复：尽早覆盖后续参数解析/解栈错误路径，避免 --auto 把目标留在停止态。
     if this.mconf.AutoResume {
-        defer LetItResume(this.Pid)
+        if this.mconf.JavaStack && (this.mconf.KillSignal == uint32(syscall.SIGSTOP) || this.mconf.TKillSignal == uint32(syscall.SIGSTOP)) {
+            defer scheduleJstackResume(this.Pid, this.logger, this.mconf.Debug)
+        } else {
+            defer LetItResume(this.Pid)
+        }
     }
 
     // this.logger.Printf("ParseContext EventId:%d RawSample:\n%s", this.EventId, util.HexDump(this.rec.RawSample, util.COLORRED))
