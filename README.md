@@ -5,11 +5,11 @@
 （基于 Mystic Kernel，BakaSU 35299 / SUSFS 2.4.0）完成偏移适配与功能补齐，
 在 Android 14（API 34）上真机验证。
 
-- 当前 main：**v1.5.0 待发布**（单实例 flock、`-n/-u` 32 位自动识别 + `--iso` isolated ELF 自动切表（混合架构报错）、`-s all` 修复、`--maps-out` 快照/匿名符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`、`--summary-export-config` 轻量导出、`--mem-stats` 内存诊断、`--brk` 多架构基址修复）
-- 最新发布：**v1.4.0**（2026-12-20）
-- 发布页：[Releases · v1.4.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.4.0)
-  - 资产：`stackplz-mystic`（arm64 可执行，~9.6 MB）+ `SHA256SUMS`；`stackplz-mystic` SHA256 `c15f589fabeff305038290e674237c295de0aa997ce6d14b70127d218b344659`
-- 发布产物：单个 arm64 可执行文件（约 9.6 MB），BPF 对象与解栈库全部内嵌
+- 当前 main：**v1.5.0 已发布**（[release](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.5.0)，资产 `stackplz`，sha256 `b5f49950d7bfcd563ad8296c03358f7477a59dd19555ba441e6b6323400696c4`；单实例 flock、`-n/-u` 32 位自动识别 + `--iso` isolated ELF 自动切表（混合架构报错）、`-s all` 修复、`--maps-out` 快照/匿名符号化、`--summary-maps`、`--summary` 深化 + `--summary-json`/`--summary-bucket`、`--summary-export-config` 轻量导出、`--mem-stats` 内存诊断、`--brk` 多架构基址修复、`--jstack` 冻结流程对齐上游）
+- 最新发布：**v1.5.0**（2026-12-21）
+- 发布页：[Releases · v1.5.0](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.5.0)
+  - 资产：`stackplz`（arm64 可执行，~9.8 MB）+ `SHA256SUMS`；`stackplz` SHA256 `b5f49950d7bfcd563ad8296c03358f7477a59dd19555ba441e6b6323400696c4`
+- 发布产物：单个 arm64 可执行文件（约 9.8 MB），BPF 对象与解栈库全部内嵌
 - 目标设备：OnePlus 8T / KB2003 / API 34 / `4.19.325-perf-kebab-scllqk+`（其他 4.19 arm64 内核需重新取偏移）
 
 ## 能力与实测状态
@@ -112,7 +112,7 @@ python3 tools/rpc_client.py --pid 1234 --addr 0x70ddfd63f0 --type x
 完整选项见 `./stackplz --help`（共 73 项）。
 
 
-## v1.5.0 新增（待发布，2026-12-20）：单实例锁 / 32 位自动识别 / maps 快照
+## v1.5.0 新增（2026-12-21 已发布）：单实例锁 / 32 位自动识别 / maps 快照
 
 ### 单实例互斥 `--lock-file`
 
@@ -476,7 +476,7 @@ docs/          配置文件与构建文档
 
 | 版本 | 内容 |
 |---|---|
-| v1.5.0（待发布，2026-12-20） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址；修复 `-s all` 被 `Enable=false` 禁用；`--iso`/isolated uid 32 位自动切表（混合报错）+ `--force-arch32` 日志；`--jstack` 对齐上游：恢复 syscall BPF SIGSTOP、自动冻结/等待/合并恢复（修多线程 SIGCONT 竞态） |
+| v1.5.0（2026-12-21 已发布，[release](https://github.com/scllqk/stackplz-4.19/releases/tag/v1.5.0)） | `--lock-file` 单实例 flock；`-n/-u` 32 位自动识别；`--maps-out` maps 快照；匿名/VMP `--getoff` 符号化 + 300ms 刷新；`--summary-maps` 离线地址解析；`--summary` 深化（frames/stacks、ret/errno、enter→exit 耗时、pid/tid/comm、时间桶、坏行计数）与 `--summary-json`/`--summary-bucket`；`--summary-export-config` 轻量 `-s`/`--brk` 导出；`--mem-stats` 内存诊断（定位 `--stack` RSS 以 Go 堆高水位/惰性回收为主）；修复 system_server 等多架构 maps 下 `--brk <lib>+off` 按目标 ELF class 选基址；修复 `-s all` 被 `Enable=false` 禁用；`--iso`/isolated uid 32 位自动切表（混合报错）+ `--force-arch32` 日志；`--jstack` 对齐上游：恢复 syscall BPF SIGSTOP、自动冻结/等待/合并恢复（修多线程 SIGCONT 竞态） |
 | v1.4.0（2026-12-20） | 离线 `--summary`/`--summary-diff`、`--ready-file`、`-s %antidebug`、`--brk lib+0xoff` 表达式、`--getoff` JSON 偏移、`--marker`、`--stack-fallback`；修复 SIGTERM 排空/截断栈 panic/32 位未知 syscall 报错/`--stack` 内存泄漏；`--jstack` ART 帧复验 |
 | v1.3.2（2026-12-17） | uid-range isolated tracing（`-u <uid>,99000-99099` / `--iso`）；移除无效的 `--follow-child` |
 | v1.2.0（2026-12-17） | isolated-uid tracing & id ranges |
