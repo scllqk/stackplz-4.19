@@ -174,6 +174,8 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 		if err != nil {
 			logger.Fatalf("CheckKernelConfig failed, error:%v", err)
 		}
+		// detached BTF 用于 CO-RE 自检交叉校验（与 layout_map 互证）
+		util.SetExternalBTF(gconfig.ExternalBTF)
 		// 静态偏移必须和运行内核一致。不一致时读到的 pid/comm 全是垃圾，
 		// 继续跑只会浪费时间和产生误导性结果，所以直接拒绝启动。
 		if scanOffsets {
