@@ -60,11 +60,16 @@ func (this *PerfMMAP) setupManager() error {
 }
 
 func (this *PerfMMAP) setupManagerOptions() {
+	kernelTypes, err := LoadExternalBTF(this.mconf.ExternalBTF)
+	if err != nil {
+		this.logger.Fatalf("load external BTF failed: %v", err)
+	}
 	this.bpfManagerOptions = manager.Options{
 		DefaultKProbeMaxActive: 512,
 		VerifierOptions: ebpf.CollectionOptions{
 			Programs: ebpf.ProgramOptions{
-				LogSize: 2097152,
+				LogSize:     2097152,
+				KernelTypes: kernelTypes,
 			},
 		},
 		RLimit: &unix.Rlimit{
