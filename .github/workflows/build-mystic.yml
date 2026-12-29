@@ -4,6 +4,13 @@ name: build-mystic
 # .so 的构建按 unwinddaemon 的 HEAD SHA 缓存，源码不变时不会重编。
 on:
   workflow_dispatch:
+    inputs:
+      mystic_core:
+        description: "Build BPF objects with CO-RE relocations (MYSTIC_CORE=1)"
+        required: true
+        default: "1"
+        type: choice
+        options: ["1", "0"]
   push:
     branches: [main]
     paths:
@@ -137,13 +144,18 @@ jobs:
         run: |
           git clone --depth 1 https://android.googlesource.com/platform/external/libbpf
 
-      - name: Build BPF objects (4.19 static offsets)
+      - name: Build BPF objects (4.19 CO-RE selftest + runtime layout_map)
         run: |
           export PATH="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           make clean >/dev/null 2>&1 || true
           mkdir -p user/assets
-          make MYSTIC=1 ebpf_stack ebpf_syscall ebpf_perf_mmap ebpf_selftest ebpf_offsetscan
+          CORE="${{ inputs.mystic_core || '1' }}"
+          make MYSTIC=1 MYSTIC_CORE="$CORE" ebpf_stack ebpf_syscall ebpf_perf_mmap ebpf_selftest ebpf_offsetscan
           ls -l user/assets/*.o
+          if [ "$CORE" = "1" ]; then
+            readelf -S user/assets/selftest.o | grep -q '\.BTF\.ext' || { echo "::error::selftest.o missing .BTF.ext (CO-RE relocations)"; exit 1; }
+            echo "CO-RE relocations present in selftest.o"
+          fi
 
       - name: Generate assets
         run: make MYSTIC=1 assets
