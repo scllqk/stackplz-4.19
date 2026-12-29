@@ -23,7 +23,13 @@ K419DEFS := -DBPF_NO_PRESERVE_ACCESS_INDEX \
 # Static-offset mode: struct layouts come from src/mystic_layout.h, generated
 # from the target kernel tree by tools/kernel_offsets/ (see kernel-offsets.yml).
 # No CONFIG_* / OPLUS_* switch has to be replicated here.
+# MYSTIC_CORE=1 drops -DBPF_NO_PRESERVE_ACCESS_INDEX so clang emits CO-RE
+# relocations (.BTF.ext) while BPF C still reads mystic_layout.h static offsets.
+ifeq ($(MYSTIC_CORE),1)
+MYSTIC_DEFS := -DMYSTIC_LAYOUT
+else
 MYSTIC_DEFS := -DBPF_NO_PRESERVE_ACCESS_INDEX -DMYSTIC_LAYOUT
+endif
 
 ifeq ($(MYSTIC),1)
 BPF_DEFS := $(MYSTIC_DEFS)
