@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
 
@@ -28,7 +29,18 @@ type selftestResult struct {
 	LeaderPid   int32
 	TaskComm    [16]byte
 	HelperComm  [16]byte
+	CorePid     int32
+	CoreTgid    int32
+	CoreComm    [16]byte
+	CoreThreadPidNr int32
+	CoreMatched uint32
 }
+
+// externalBTFPath 是由 --external-btf 指定的 detached BTF 路径（可为空）。
+// 非空时加载为 KernelTypes 注入自检对象，与 layout_map 做 CO-RE 交叉校验。
+var externalBTFPath string
+
+func SetExternalBTF(path string) { externalBTFPath = path }
 
 func cstr(b []byte) string {
 	if i := bytes.IndexByte(b, 0); i >= 0 {
@@ -73,8 +85,15 @@ func layoutSelfTestOnce() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("selftest: load spec failed: %v", err)
 	}
+	var kernelTypes *btf.Spec
+	if externalBTFPath != "" {
+		kernelTypes, err = btf.LoadSpec(externalBTFPath)
+		if err != nil {
+			return "", fmt.Errorf("selftest: load external BTF %q failed: %v", externalBTFPath, err)
+		}
+	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
-		Programs: ebpf.ProgramOptions{LogSize: 1 << 16},
+		Programs: ebpf.ProgramOptions{LogSize: 1 << 16, KernelTypes: kernelTypes},
 	})
 	if err != nil {
 		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
@@ -158,16 +177,31 @@ func layoutSelfTestOnce() (string, error) {
 	// 注意：不拿 /proc/self/comm 做断言——命中 syscall 的线程未必是主线程。
 	// task->comm 与 helper comm 同源同线程，那个比较才有意义。
 
+	coreInfo := ""
+	if externalBTFPath != "" {
+		if res.CoreMatched != 1 {
+			bad = append(bad, "CO-RE selftest did not run (BPF objects built without MYSTIC_CORE=1?)")
+		} else {
+			coreComm := cstr(res.CoreComm[:])
+			if res.CorePid != int32(res.HostTid) || res.CoreTgid != int32(res.HostTgid) || coreComm != helperComm {
+				bad = append(bad, fmt.Sprintf("CO-RE relocation mismatch: pid/tgid/comm=%d/%d/%q but helper=%d/%d/%q",
+					res.CorePid, res.CoreTgid, coreComm, res.HostTid, res.HostTgid, helperComm))
+			} else {
+				coreInfo = fmt.Sprintf(" CO-RE ok (tp_nr=%d);", res.CoreThreadPidNr)
+			}
+		}
+	}
+
 	if len(bad) > 0 {
 		return "", fmt.Errorf("struct layout does not match this kernel:\n  %s", strings.Join(bad, "\n  "))
 	}
 
 	if len(warn) > 0 {
-		return fmt.Sprintf("layout check ok (with advisory: %s): comm=%q pid/tgid=%d/%d mm=ok leader=%d (kernel %s)",
-			strings.Join(warn, "; "), taskComm, res.TaskPid, res.TaskTgid, res.LeaderPid, KernelRelease()), nil
+		return fmt.Sprintf("layout check ok (with advisory: %s):%s comm=%q pid/tgid=%d/%d mm=ok leader=%d (kernel %s)",
+			strings.Join(warn, "; "), coreInfo, taskComm, res.TaskPid, res.TaskTgid, res.LeaderPid, KernelRelease()), nil
 	}
-	return fmt.Sprintf("layout check ok: comm=%q pid/tgid=%d/%d mm=ok tp_nr=%d leader=%d proc_comm=%q (kernel %s)",
-		taskComm, res.TaskPid, res.TaskTgid, res.ThreadPidNr, res.LeaderPid, procComm, KernelRelease()), nil
+	return fmt.Sprintf("layout check ok:%s comm=%q pid/tgid=%d/%d mm=ok tp_nr=%d leader=%d proc_comm=%q (kernel %s)",
+		coreInfo, taskComm, res.TaskPid, res.TaskTgid, res.ThreadPidNr, res.LeaderPid, procComm, KernelRelease()), nil
 }
 
 var kernelRelease string
