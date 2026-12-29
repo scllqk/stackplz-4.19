@@ -82,8 +82,12 @@ func (this *MSyscall) start() error {
 		delete(spec.Programs, "kretprobe_sys_exit")
 		delete(spec.Programs, "raw_sys_exit")
 	}
+	kernelTypes, err := LoadExternalBTF(this.mconf.ExternalBTF)
+	if err != nil {
+		this.logger.Fatalf("load external BTF failed: %v", err)
+	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
-		Programs: ebpf.ProgramOptions{LogLevel: 1, LogSize: 64 << 20},
+		Programs: ebpf.ProgramOptions{LogLevel: 1, LogSize: 64 << 20, KernelTypes: kernelTypes},
 	})
 	if err != nil {
 		return fmt.Errorf("%s\tload programs failed: %v", this.Name(), err)
