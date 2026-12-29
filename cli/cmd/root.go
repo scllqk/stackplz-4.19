@@ -190,7 +190,12 @@ func persistentPreRunEFunc(command *cobra.Command, args []string) error {
 			logger.Printf("%s", msg)
 		}
 	}
-	if gconfig.Btf {
+	if gconfig.ExternalBTF != "" {
+		// 显式 --external-btf：detached BTF 文件（绝对路径）或内嵌资产名，
+		// 绕过 4.x 默认禁用逻辑，用于用户态 CO-RE 重定位。
+		mconfig.ExternalBTF = gconfig.ExternalBTF
+		Logger.Printf("external BTF: %s", mconfig.ExternalBTF)
+	} else if gconfig.Btf {
 		mconfig.ExternalBTF = ""
 	} else {
 		if !util.HasEnableBTF {
@@ -921,6 +926,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&gconfig.ShowUid, "showuid", "", false, "show process uid info")
 	rootCmd.PersistentFlags().BoolVarP(&gconfig.NoCheck, "nocheck", "", false, "disable check for bpf")
 	rootCmd.PersistentFlags().BoolVarP(&gconfig.Btf, "btf", "", false, "declare BTF enabled")
+	rootCmd.PersistentFlags().StringVar(&gconfig.ExternalBTF, "external-btf", "", "detached BTF file path (absolute) or embedded asset name for userspace CO-RE on 4.x kernels")
 	// syscall hook
 	rootCmd.PersistentFlags().StringVarP(&gconfig.SysCall, "syscall", "s", "", "filter syscalls")
 	rootCmd.PersistentFlags().StringVar(&gconfig.NoSysCall, "no-syscall", "", "syscall black list, max 20")
