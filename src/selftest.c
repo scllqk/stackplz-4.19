@@ -103,12 +103,19 @@ int selftest_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 
 #ifdef MYSTIC_CORE
     /* CO-RE 重定位（由加载器注入 detached BTF 的 KernelTypes 完成），
-     * 与 layout_map 的结果互证；不替代 layout_map 作为运行期真值。 */
+     * 与 layout_map 的结果互证；不替代 layout_map 作为运行期真值。
+     * 只取 __builtin_preserve_field_info 的偏移立即数，读内存仍走
+     * bpf_probe_read_kernel：4.19 无内嵌 BTF 时 task 是标量，禁止直接解引用。 */
     struct task_struct *t = (struct task_struct *)task;
-    BPF_CORE_READ_INTO(&r->core_pid, t, pid);
-    BPF_CORE_READ_INTO(&r->core_tgid, t, tgid);
-    BPF_CORE_READ_INTO(&r->core_comm, t, comm);
-    BPF_CORE_READ_INTO(&r->core_thread_pid_nr, t, thread_pid->numbers[0].nr);
+#define CORE_OFF(field) __builtin_preserve_field_info(field, BPF_FIELD_BYTE_OFFSET)
+    r->core_pid = kread_s32((u64)task, CORE_OFF(t->pid));
+    r->core_tgid = kread_s32((u64)task, CORE_OFF(t->tgid));
+    bpf_probe_read_kernel(&r->core_comm, sizeof(r->core_comm),
+                          (void *)((u64)task + CORE_OFF(t->comm)));
+    u64 core_pidp = kread_u64((u64)task, CORE_OFF(t->thread_pid));
+    if (core_pidp)
+        r->core_thread_pid_nr = kread_s32(core_pidp, CORE_OFF(((struct pid *)core_pidp)->numbers[0].nr));
+#undef CORE_OFF
     r->core_matched = 1;
 #endif
 
