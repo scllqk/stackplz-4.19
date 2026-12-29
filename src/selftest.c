@@ -105,10 +105,10 @@ int selftest_sys_enter(struct bpf_raw_tracepoint_args *ctx)
     /* CO-RE 重定位（由加载器注入 detached BTF 的 KernelTypes 完成），
      * 与 layout_map 的结果互证；不替代 layout_map 作为运行期真值。 */
     struct task_struct *t = (struct task_struct *)task;
-    r->core_pid = BPF_CORE_READ(t, pid);
-    r->core_tgid = BPF_CORE_READ(t, tgid);
+    BPF_CORE_READ_INTO(&r->core_pid, t, pid);
+    BPF_CORE_READ_INTO(&r->core_tgid, t, tgid);
     BPF_CORE_READ_INTO(&r->core_comm, t, comm);
-    r->core_thread_pid_nr = BPF_CORE_READ(t, thread_pid->numbers[0].nr);
+    BPF_CORE_READ_INTO(&r->core_thread_pid_nr, t, thread_pid->numbers[0].nr);
     r->core_matched = 1;
 #endif
 
